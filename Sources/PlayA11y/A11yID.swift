@@ -33,6 +33,8 @@ public enum A11yID: String, CaseIterable, Sendable {
     case hudFullscreenButton      = "play.hud.fullscreenButton"
     case hudCloseButton           = "play.hud.closeButton"
     case hudOverflowButton        = "play.hud.overflowButton"
+    /// impl: CTRL-001 rule 1 — the top-left name of the playing item.
+    case hudTitleLabel = "play.hud.titleLabel"
 
     // menus — the HUD popups
     case menuSubtitleTracks       = "play.menu.subtitleTracks"

@@ -374,20 +374,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let contentRoot {
             NSLayoutConstraint.activate([
                 banner.centerXAnchor.constraint(equalTo: contentRoot.centerXAnchor),
-                banner.topAnchor.constraint(equalTo: contentRoot.topAnchor, constant: 16),
+                // impl: CTRL-001 rule 1 — below the HUD's title row, which owns
+                // the top 8-30 pt. Measured on a capture: at 16 pt a long name
+                // ran straight through the banner's text.
+                banner.topAnchor.constraint(equalTo: contentRoot.topAnchor, constant: 40),
                 banner.widthAnchor.constraint(lessThanOrEqualTo: contentRoot.widthAnchor, multiplier: 0.8),
             ])
         }
         self.failureBanner = banner
 
         // impl: PLAY-004 rule 7 — top, distinct from the readout's lower
-        // third and the HUD's bottom bar.
+        // third and the HUD's bottom bar; and below CTRL-001 rule 1's title row,
+        // for the same reason the banner is.
         let toast = ResumeToast()
         contentRoot?.addSubview(toast)
         if let contentRoot {
             NSLayoutConstraint.activate([
                 toast.centerXAnchor.constraint(equalTo: contentRoot.centerXAnchor),
-                toast.topAnchor.constraint(equalTo: contentRoot.topAnchor, constant: 16),
+                toast.topAnchor.constraint(equalTo: contentRoot.topAnchor, constant: 40),
             ])
         }
         resumeCoordinator?.onOffer = { [weak toast] record in toast?.show(record) }
@@ -404,6 +408,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 context.duration = visible ? 0.15 : 0.3
                 hud.animator().alphaValue = visible ? 1 : 0
             }
+            // impl: CTRL-001 rule 18 — the HUD stays in the hierarchy at alpha
+            // 0, so the title's marquee would otherwise animate all film long
+            // behind something nobody can see.
+            hud.setHUDVisible(visible)
         }
         hud.onSuppress = { autoHide.suppress($0) }
         hud.onRelease = { autoHide.release($0) }

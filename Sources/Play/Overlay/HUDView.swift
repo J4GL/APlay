@@ -1,7 +1,8 @@
-// impl: CTRL-001 rules 1-3, 9-12 — the overlay itself.
+// impl: CTRL-001 rules 1-3, 9-12, 16-18 — the overlay itself.
 //
-// Bottom bar only. No top bar, no title text, no filename: the picture is the
-// content, and anything else is the chrome this player exists to avoid.
+// A bottom bar, and one line of text top-left: the name of what is playing. No
+// title *bar*, no persistent chrome — the name appears with the HUD and goes
+// with it, so the resting state is still nothing but picture.
 
 import AppKit
 import PlayA11y
@@ -10,6 +11,9 @@ import PlayA11y
 final class HUDView: NSView {
     /// impl: CTRL-001 rule 2 — 120 pt gradient, not a hard-edged bar.
     private static let backdropHeight: CGFloat = 120
+    /// impl: CTRL-001 rule 2 — half of it at the top: one line of text, not
+    /// three rows of controls.
+    private static let titleBackdropHeight: CGFloat = 60
     /// impl: CTRL-001 rule 10 — below this width the layout goes compact.
     private static let compactWidthThreshold: CGFloat = 480
 
@@ -23,6 +27,10 @@ final class HUDView: NSView {
     private let advancer: QueueAdvancer
 
     private let backdrop = CAGradientLayer()
+    /// impl: CTRL-001 rule 2 — the mirror of `backdrop`, 60 pt, top-down.
+    private let titleBackdrop = CAGradientLayer()
+    /// impl: CTRL-001 rules 1, 16-18 — the name of the current queue item.
+    private let titleView = HUDTitleView()
     private let seekBar: SeekBar
     private let volumeSlider: VolumeSlider
     private let elapsedLabel = NSTextField(labelWithString: "0:00")
@@ -167,6 +175,13 @@ final class HUDView: NSView {
         backdrop.endPoint = CGPoint(x: 0.5, y: 0)
         layer?.addSublayer(backdrop)
 
+        // rule 2 — the same gradient, mirrored, so the title is legible over a
+        // bright frame without a plate being drawn behind it.
+        titleBackdrop.colors = backdrop.colors
+        titleBackdrop.startPoint = CGPoint(x: 0.5, y: 0)
+        titleBackdrop.endPoint = CGPoint(x: 0.5, y: 1)
+        layer?.addSublayer(titleBackdrop)
+
         for label in [elapsedLabel, remainingLabel] {
             label.translatesAutoresizingMaskIntoConstraints = false
             label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
@@ -192,6 +207,8 @@ final class HUDView: NSView {
         addSubview(remainingLabel)
         addSubview(controlRow)
         addSubview(closeButton)
+        titleView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(titleView)
 
         NSLayoutConstraint.activate([
             seekBar.leadingAnchor.constraint(equalTo: elapsedLabel.trailingAnchor, constant: 4),
@@ -211,6 +228,15 @@ final class HUDView: NSView {
             // rule 1 — the ✕ is a top-right cluster of one.
             closeButton.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+
+            // rule 1 — and the title is its mirror, on the same margin as the
+            // control row below. rule 10 — its trailing edge is pinned to the
+            // ✕ rather than to the window, so the two can never overlap at any
+            // width; what does not fit scrolls instead (rule 17).
+            titleView.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            titleView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            titleView.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -12),
+            titleView.heightAnchor.constraint(equalToConstant: 22),
         ])
     }
 
@@ -218,6 +244,9 @@ final class HUDView: NSView {
         super.layout()
         backdrop.frame = NSRect(x: 0, y: 0, width: bounds.width,
                                 height: min(Self.backdropHeight, bounds.height))
+        let titleHeight = min(Self.titleBackdropHeight, bounds.height)
+        titleBackdrop.frame = NSRect(x: 0, y: bounds.height - titleHeight,
+                                     width: bounds.width, height: titleHeight)
         applyCompactLayoutIfNeeded()
     }
 
@@ -251,6 +280,14 @@ final class HUDView: NSView {
         remainingLabel.stringValue = "-" + TimeFormat.string(
             forMs: max(0, state.lengthMs - position), lengthMs: state.lengthMs)
 
+        // impl: CTRL-001 rules 1, 16 — the name of the current item, absent (not
+        // blank) when there is nothing loaded. `Queue.onChange` already calls
+        // this method, so the title needs no wiring of its own.
+        let current = queue.current
+        titleView.setTitle(current?.displayName ?? "", mrlHash: current?.mrlHash)
+        titleView.isHidden = current == nil
+        titleBackdrop.isHidden = current == nil
+
         // impl: TRACK-003-S3 — a menu with nothing in it is worse than no menu,
         // so the audio button is absent (not disabled) on video-only media.
         // The subtitle button stays: TRACK-001 rule 3's Off row is always a
@@ -276,6 +313,14 @@ final class HUDView: NSView {
         seekBar.isHidden = false
         seekBar.refresh()
         volumeSlider.refresh()
+    }
+
+    /// impl: CTRL-001 rule 18 — the HUD hides by fading itself to `alpha 0`, so
+    /// the marquee has to be told; inferring it from `alphaValue` would tie the
+    /// title to the animation's timing rather than to the decision behind it.
+    /// Called by AppDelegate, beside the fade it pairs with.
+    func setHUDVisible(_ visible: Bool) {
+        titleView.setHUDVisible(visible)
     }
 
     /// impl: TRACK-001 rule 7 / TRACK-003 rule 7 — the menu route into the same

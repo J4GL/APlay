@@ -94,6 +94,23 @@ enum FixtureBuilder {
         return url
     }
 
+    /// impl: CTRL-001-S4 — the same picture under a release-length filename, so
+    /// the HUD title has something it genuinely cannot fit. The name is the
+    /// fixture: 130-odd characters is what the reported case looked like, and a
+    /// short one is `colorBars10s()` above — the pair is what makes the scroll
+    /// attributable to the length rather than to the file.
+    static func longNamedFilm10s() throws -> URL {
+        let name = "Une.Serie.Avec.Un.Nom.De.Release.Vraiment.Interminable.S01E01."
+            + "Le.Titre.Qui.Ne.Rentre.Pas.2160p.DV.HDR.DDP5.1.Atmos.x265-UnGroupeTresBavard"
+        let url = generatedDirectory
+            .appendingPathComponent("\(name)-v\(builderVersion).mp4")
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        try FileManager.default.createDirectory(
+            at: generatedDirectory, withIntermediateDirectories: true)
+        try write(to: url, width: 640, height: 360, fps: 30, seconds: 10)
+        return url
+    }
+
     /// impl: TEST-001 rule 5 — 720 x 576 storage carrying a 16:9 display aspect,
     /// written as a `pasp` atom (PAR 64:45). Its whole purpose is that the
     /// storage ratio (1.25) and the display ratio (1.778) disagree, so WIN-003-S1

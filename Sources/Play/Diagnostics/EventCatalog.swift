@@ -139,6 +139,7 @@ public enum LogEvent: String, Sendable {
     case hudAutoHideSuppressed = "hud.autoHide.suppressed"
     case hudControlPressed    = "hud.control.pressed"
     case hudLayoutCompact     = "hud.layout.compact"
+    case hudTitleChanged      = "hud.title.changed"
 
     // input / CTRL-002
     case inputKey             = "input.key"

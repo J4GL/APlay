@@ -190,6 +190,67 @@ final class TrackPreferenceMatchingTests: XCTestCase {
             "with no filter, the first track of the language")
     }
 
+    /// impl: PREF-001 rule 2 — libvlc does not always report a *code*. A
+    /// Matroska track that declares only `LanguageIETF` (BCP-47) and no legacy
+    /// `Language` element comes back from libvlc 3.0.23 as the language's
+    /// English **name**: `English`, not `eng`.
+    func testLanguageNamesResolveToCodes() {
+        for (name, expected) in [("English", "en"), ("english", "en"), ("ENGLISH", "en"),
+                                 ("French", "fr"), ("Japanese", "ja"), ("Spanish", "es"),
+                                 ("German", "de"), ("Portuguese", "pt"), ("Chinese", "zh"),
+                                 (" English ", "en")] {
+            XCTAssertEqual(TrackCatalog.alpha2(name), expected,
+                           "libvlc's name \(name) must resolve to \(expected)")
+        }
+    }
+
+    /// impl: PREF-001 rule 2 — the *running locale's* spelling too, so a French
+    /// machine reading a name-shaped language is not a second special case.
+    func testLocalisedLanguageNamesResolveToCodes() throws {
+        let localised = try XCTUnwrap(TrackCatalog.localizedLanguage("ja"))
+        XCTAssertEqual(TrackCatalog.alpha2(localised), "ja",
+                       "the name this app itself displays must resolve back to its code")
+    }
+
+    /// impl: PREF-001 rule 2 — a BCP-47 tag with a region subtag is still a
+    /// language, and its primary subtag is the answer.
+    func testRegionTaggedCodesResolveToTheirPrimarySubtag() {
+        for (tag, expected) in [("en-US", "en"), ("pt_BR", "pt"), ("fre-CA", "fr"),
+                                ("zh-Hant-TW", "zh")] {
+            XCTAssertEqual(TrackCatalog.alpha2(tag), expected)
+        }
+    }
+
+    /// impl: PREF-001-S5 — a track *title* is not a language. "English Full" is
+    /// the name of a subtitle stream on the reported file, and resolving it
+    /// would make the language match a text search, which is rule 6's job and
+    /// deliberately a separate one.
+    func testATrackTitleIsNotALanguage() {
+        for title in ["English Full", "French AD", "Commentary", "VFF", "5.1"] {
+            XCTAssertNil(TrackCatalog.alpha2(title), "\(title) is a title, not a language")
+        }
+    }
+
+    /// impl: PREF-001-S5 — the reported file, exactly: two French tracks tagged
+    /// `fre` and an English one whose language libvlc reports as `English`,
+    /// with the preference `en, ja`. Before the fix this returned the first
+    /// French track, because `English` resolved to nothing and the audio
+    /// default fell through to TRACK-003 rule 6's fallback.
+    func testTheReportedFileChoosesEnglishOverTheFrenchDefault() {
+        let tracks = [track(1, "French 5.1", language: "fre"),
+                      track(2, "French AD 5.1", language: "fre"),
+                      track(3, "English 5.1", language: "English")]
+        XCTAssertEqual(
+            TrackCatalog.firstPreferred(in: tracks, matching: preference(["en", "ja"]))?.id, 3,
+            "the English track is present and the preference names English first")
+        XCTAssertEqual(
+            TrackCatalog.firstPreferred(in: tracks, matching: preference(["ja", "en"]))?.id, 3,
+            "no Japanese track: the second preference still wins over the container order")
+        XCTAssertEqual(
+            TrackCatalog.firstPreferred(in: tracks, matching: preference(["fr"]))?.id, 1,
+            "the French tracks keep matching, so the fix is not a regression")
+    }
+
     /// impl: PREF-001 rule 4 — an untagged track is never a language match.
     func testUndeterminedLanguageNeverMatches() {
         let tracks = [track(1, "Track 1", language: "und"),

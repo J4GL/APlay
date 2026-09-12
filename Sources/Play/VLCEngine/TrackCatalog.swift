@@ -235,13 +235,57 @@ final class TrackCatalog {
         "per": "fas", "rum": "ron", "slo": "slk", "tib": "bod", "wel": "cym",
     ]
 
+    /// impl: PREF-001 rule 2 — libvlc does not always report a *code*.
+    ///
+    /// A Matroska track that declares only `LanguageIETF` (the BCP-47 tag) and
+    /// no legacy `Language` element comes back from libvlc 3.0.23 as the
+    /// language's English **name** — `English`, not `eng`. Measured on the
+    /// reported file, whose French tracks carry both elements and report `fre`
+    /// while its English ones carry the IETF tag alone: `en` matched nothing and
+    /// the audio default fell through to TRACK-003 rule 6's fallback, which is
+    /// French on that file. The names are learnt in English, libvlc's own
+    /// spelling, and in the running locale, so "Anglais" resolves too.
+    ///
+    /// Only a whole name resolves: "English Full" is a track *title* and stays
+    /// unmatched, because searching titles is the name filter's job (rule 6) and
+    /// a language that is also a text search is a different, worse feature.
+    nonisolated private static let namesToAlpha2: [String: String] = {
+        var map: [String: String] = [:]
+        for language in Locale.LanguageCode.isoLanguageCodes {
+            guard let two = language.identifier(.alpha2), two.count == 2 else { continue }
+            for locale in [Locale(identifier: "en_US"), Locale.current] {
+                guard let name = locale.localizedString(forLanguageCode: two)?.lowercased(),
+                      !name.isEmpty, map[name] == nil else { continue }
+                map[name] = two
+            }
+        }
+        return map
+    }()
+
     /// libvlc reports ISO 639-2 (`eng`); `Locale.preferredLanguages` is 639-1
     /// (`en`). Comparing them without this conversion never matches.
     nonisolated static func alpha2(_ code: String?) -> String? {
-        guard let code, !code.isEmpty, code != "und" else { return nil }
-        if code.count == 2 { return code.lowercased() }
-        let lowered = code.lowercased()
+        guard let code else { return nil }
+        let lowered = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lowered.isEmpty, lowered != "und" else { return nil }
+        if let resolved = resolve(lowered) { return resolved }
+        // impl: PREF-001 rule 2 — a tag carrying a region or script subtag
+        // (`en-US`, `pt_BR`, `fre-CA`) is still a language: its primary subtag.
+        let primary = lowered.split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? ""
+        guard primary.count != lowered.count else { return nil }
+        return resolve(String(primary))
+    }
+
+    /// One spelling of a language, in any of the three alphabets libvlc uses:
+    /// two-letter, three-letter (either ISO 639-2 variant), or a language name.
+    /// Foundation echoes an identifier it does not know, so the result is
+    /// accepted only when it really is a two-letter code.
+    nonisolated private static func resolve(_ lowered: String) -> String? {
+        if lowered.count == 2, lowered.allSatisfy({ $0.isASCII && $0.isLetter }) { return lowered }
         let normalised = bibliographicToTerminological[lowered] ?? lowered
-        return Locale.LanguageCode(normalised).identifier(.alpha2)
+        if let code = Locale.LanguageCode(normalised).identifier(.alpha2), code.count == 2 {
+            return code.lowercased()
+        }
+        return namesToAlpha2[lowered]
     }
 }

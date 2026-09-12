@@ -15,6 +15,10 @@ final class AudioTrackController {
     private(set) var selectedID: Int32?
     private var userHasChosen = false
 
+    /// impl: TRACK-003 rule 11 — the "nothing matched" decision is logged once
+    /// per media item, and again if the track libvlc settled on changes.
+    private var noMatchLogged = false
+
     var onChange: (() -> Void)?
 
     var tracks: [MediaTrack] { catalog.audio }
@@ -73,18 +77,63 @@ final class AudioTrackController {
         select(next, source: .cycle)
     }
 
-    /// impl: TRACK-003 rule 6 — the preferred language, else libvlc's own first
-    /// track. Unlike subtitles (TRACK-001 rule 8), falling back to the first
-    /// track is right here: a film with no audio is not a reasonable default.
+    /// impl: TRACK-003 rule 6 — the preferred language, else the track libvlc
+    /// itself had selected (rule 12), else the first one. Unlike subtitles
+    /// (TRACK-001 rule 8), falling back to a track at all is right here: a film
+    /// with no audio is not a reasonable default.
     /// impl: PREF-001 rule 12 — also called when the preference changes, so a
     /// setting takes effect on the film already playing; `userHasChosen` keeps a
     /// hand-picked track from being overridden.
     func applyDefault() {
         guard !userHasChosen, !tracks.isEmpty else { return }
-        let chosen = TrackCatalog.firstPreferred(
-            in: tracks, matching: preferences.preference(for: .audio)) ?? tracks[0]
-        guard chosen.id != selectedID else { return }
-        select(chosen.id, source: .default)
+        let preference = preferences.preference(for: .audio)
+        guard let preferred = TrackCatalog.firstPreferred(in: tracks, matching: preference) else {
+            keepLibvlcSelection(wanting: preference)
+            return
+        }
+        guard preferred.id != selectedID else { return }
+        select(preferred.id, source: .default)
+    }
+
+    /// impl: TRACK-003 rules 6, 11, 12 — no preferred language is present, so
+    /// libvlc's own selection **stands, untouched**. That is the container's
+    /// default-flagged stream, which libvlc 3 exposes no other way
+    /// (`libvlc_media_track_t` carries no disposition field), and the only way
+    /// to honour the flag is not to overrule it: read back rather than choose.
+    ///
+    /// It is read back rather than captured up front because libvlc has not
+    /// selected anything yet when the first ES list arrives — measured, an early
+    /// `libvlc_audio_get_track` returns −1 — which is why rule 12 hangs the
+    /// reading off the list settling rather than off a single early moment.
+    ///
+    /// Rule 11 — the decision is logged even though nothing was applied: "no
+    /// language matched, so libvlc's choice stays" is a decision, and audio said
+    /// nothing where subtitles said it (TRACK-001 rule 16). That silence is what
+    /// made a language resolving to nothing read as a preference never consulted.
+    private func keepLibvlcSelection(wanting preference: TrackLanguagePreference) {
+        let current = player.audioTrackID
+        let kept: Int32? = current < 0 ? nil : current
+        let changed = kept != selectedID
+        selectedID = kept
+        // Nothing to keep yet: libvlc chooses its stream as playback starts, not
+        // when the ES list arrives, and "the default is Off" would be a false
+        // statement about a file that is about to play audio.
+        guard kept != nil || player.isPlaying else { return }
+        guard changed || !noMatchLogged else { return }
+        noMatchLogged = true
+
+        log(.tracksAudioSelected, .info, [
+            "trackId": Int(current),
+            "name": name(of: kept),
+            "source": TrackSelectionSource.default.rawValue,
+            "applied": true,
+            "reason": "noLanguageMatch",
+            "wanted": preference.languages.isEmpty
+                ? LanguageCode.systemPreferred() : preference.languages,
+            "offered": tracks.map { TrackCatalog.alpha2($0.language) ?? "und" },
+            "fallback": "libvlcSelection",
+        ])
+        if changed { onChange?() }
     }
 
     /// impl: TRACK-003 rule 9 — resets per media, and is not persisted across
@@ -92,6 +141,7 @@ final class AudioTrackController {
     func resetForNewMedia() {
         selectedID = nil
         userHasChosen = false
+        noMatchLogged = false
     }
 
     /// Called by TrackCatalog whenever the audio list actually changed.

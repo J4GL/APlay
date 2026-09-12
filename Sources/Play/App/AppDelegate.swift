@@ -201,6 +201,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         state.onChange = { [weak self] in self?.playbackStateChanged() }
         state.onTracksChanged = { catalog.rebuild() }
+        // impl: TRACK-003 rule 12 — libvlc has selected its own audio stream by
+        // now, and not before; re-deciding the default is what reads it back.
+        state.onPlaybackStarted = { audioTracks.applyDefault() }
         // impl: TRACK-001 rule 6 · TRACK-002 rule 5 · TRACK-003 rule 9
         state.onMediaChanged = {
             catalog.resetForNewMedia()

@@ -40,6 +40,13 @@ final class PlaybackState {
     /// each controller racing the parser on its own.
     var onMediaChanged: (() -> Void)?
 
+    /// impl: TRACK-003 rule 12 — playback has actually started, which is the
+    /// earliest moment libvlc's *own* elementary-stream selection exists:
+    /// measured, `libvlc_audio_get_track` still returns −1 when the first ES
+    /// list arrives. Set by AppDelegate to re-decide the audio default, which
+    /// is a no-op unless rule 6's fallback was reached.
+    var onPlaybackStarted: (() -> Void)?
+
     /// impl: WIN-003 rule 1 — set by AppDelegate to `AspectRatioLock
     /// .videoDidAppear`. Fired only when a vout *appears*, which is the earliest
     /// moment libvlc knows the video's dimensions.
@@ -81,7 +88,9 @@ final class PlaybackState {
     func apply(_ event: VLCEvent) {
         switch event.kind {
         case .opening:          transition(to: .opening)
-        case .playing:          transition(to: .playing)
+        case .playing:
+            transition(to: .playing)
+            onPlaybackStarted?()
         case .paused:           transition(to: .paused)
         case .stopped:          transition(to: .idle)
         case .endReached:       handleEndReached()

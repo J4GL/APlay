@@ -101,6 +101,9 @@ export IDENTITY="$IDENTITY"
 export CODE_SIGN_IDENTITY="$IDENTITY"
 export ENTITLEMENTS="$ROOT/Play-Release.entitlements"
 export PLAY_TIMESTAMP_FLAG="--timestamp"
+# impl: NOTARY-001 rule 14 / AGENTS.md rule 9 — a release is universal or it is
+# not a release. Development builds stay native (compile_app.sh's default).
+export PLAY_ARCHS="${PLAY_ARCHS:-arm64 x86_64}"
 
 echo "release: identity: $CN"
 echo "release: log: $LOG"
@@ -119,7 +122,7 @@ grep -q 'get-task-allow' "$OUT/entitlements.plist" \
 # timestamp half of 7.3 is enforced by forcing PLAY_TIMESTAMP_FLAG above plus
 # the notary Accepted / spctl verdicts below: no offline check exists on
 # macOS 26 (see the NOTE in verify_signing.sh), and a fake one is worse.
-timeout "$VERIFY_TIMEOUT" ./scripts/verify_signing.sh "$APP" --require-developer-id
+timeout "$VERIFY_TIMEOUT" ./scripts/verify_signing.sh "$APP" --require-developer-id --require-universal
 
 # impl: NOTARY-001 rules 7.5, 8 and NOTARY-001-S2 — one submission per
 # shippable object. Prints the full log on rejection (the status alone never
@@ -153,7 +156,7 @@ notarize "$ZIP" "submit-$STAMP"
 # --- staple → validate → spctl (NOTARY-001 rules 7.6, 7.7, 10) ---------------
 timeout "$STAPLE_TIMEOUT" xcrun stapler staple "$APP"
 timeout "$STAPLE_TIMEOUT" xcrun stapler validate "$APP"
-timeout "$VERIFY_TIMEOUT" ./scripts/verify_signing.sh "$APP" --require-developer-id --require-spctl
+timeout "$VERIFY_TIMEOUT" ./scripts/verify_signing.sh "$APP" --require-developer-id --require-spctl --require-universal
 SPCTL_OUT="$(timeout "$SPCTL_TIMEOUT" spctl -a -vv -t install "$APP" 2>&1)"
 echo "$SPCTL_OUT"
 echo "$SPCTL_OUT" | grep -q 'accepted' && echo "$SPCTL_OUT" | grep -q 'Notarized Developer ID' \

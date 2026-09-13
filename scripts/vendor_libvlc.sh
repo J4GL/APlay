@@ -6,11 +6,82 @@
 # a new VLC release that adds plugins must not silently grow the bundle.
 set -euo pipefail
 
+# impl: VLC-001 rule 5b — `--merge-slice` adds the *other* architecture to what
+# is already vendored, because VideoLAN ships one VLC.app per architecture and
+# AGENTS.md rule 9 requires a universal payload.
+#
+# Usage: scripts/vendor_libvlc.sh                       # copy from $VLC_APP (arm64 or x86_64)
+#        VLC_APP_SLICE=/path/VLC.app \
+#          scripts/vendor_libvlc.sh --merge-slice       # lipo that arch into Vendor/libvlc
 VLC_APP="${VLC_APP:-/Applications/VLC.app}"
 SRC="$VLC_APP/Contents/MacOS"
 DEST="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/Vendor/libvlc"
 
 die() { echo "vendor_libvlc: $*" >&2; exit 1; }
+
+vlc_version() {
+  # The git hash matters as much as the version: two revisions inside one fat
+  # file is a bug that only shows on the architecture nobody develops on.
+  "$1/Contents/MacOS/VLC" --version 2>/dev/null | head -1 \
+    | sed -n 's/^VLC version \(.*\)$/\1/p'
+}
+
+# --- rule 5b: merge the other architecture into an existing Vendor/libvlc ----
+if [ "${1:-}" = "--merge-slice" ]; then
+  SLICE_APP="${VLC_APP_SLICE:?set VLC_APP_SLICE=/path/to/the-other/VLC.app}"
+  SLICE_SRC="$SLICE_APP/Contents/MacOS"
+  [ -d "$SLICE_SRC/plugins" ] || die "no plugins dir at $SLICE_SRC/plugins"
+  [ -f "$DEST/lib/libvlc.5.dylib" ] || die "nothing vendored yet — run without --merge-slice first"
+
+  slice_ver="$(vlc_version "$SLICE_APP")"
+  case "$slice_ver" in
+    3.*) ;;
+    *) die "unsupported VLC version '${slice_ver:-unknown}' at $SLICE_APP (need 3.x)" ;;
+  esac
+  # The vendored side has no VLC binary to ask, so its version is read from the
+  # headers that were copied with it (rule 1 — they are committed beside them).
+  vendored_ver="$(awk '/^# *define LIBVLC_VERSION_(MAJOR|MINOR|REVISION)/ {
+      gsub(/[()]/, "", $4); print $4 }' \
+    "$DEST/include/vlc/libvlc_version.h" | paste -sd. -)"
+  case "$slice_ver" in
+    "$vendored_ver"*) ;;
+    *) die "version mismatch: vendored $vendored_ver, slice $slice_ver — rule 5b forbids mixing" ;;
+  esac
+
+  slice_arch="$(lipo -archs "$SLICE_SRC/lib/libvlc.5.dylib")"
+  echo "vendor_libvlc: merging $slice_arch from $SLICE_APP (VLC $slice_ver)"
+
+  merged=0; skipped=0; absent=()
+  merge_one() {  # $1 = path under Vendor, $2 = matching path in the slice source
+    local dest="$1" src="$2"
+    [ -f "$src" ] || { absent+=("$(basename "$dest")"); return; }
+    # rule 6 — idempotent: a file that already carries the arch is left alone.
+    if lipo -archs "$dest" | tr ' ' '\n' | grep -qx "$slice_arch"; then
+      skipped=$((skipped + 1)); return
+    fi
+    lipo -create "$dest" "$src" -output "$dest.fat" || die "lipo failed for $dest"
+    mv "$dest.fat" "$dest"
+    merged=$((merged + 1))
+  }
+
+  merge_one "$DEST/lib/libvlc.5.dylib"     "$SLICE_SRC/lib/libvlc.5.dylib"
+  merge_one "$DEST/lib/libvlccore.9.dylib" "$SLICE_SRC/lib/libvlccore.9.dylib"
+  # rule 5b — only what is already vendored: the allowlist stays the one place
+  # that decides *which* plugins exist, and a second source cannot add one.
+  for f in "$DEST/plugins"/*.dylib; do
+    merge_one "$f" "$SLICE_SRC/plugins/$(basename "$f")"
+  done
+
+  if [ ${#absent[@]} -gt 0 ]; then
+    echo "vendor_libvlc: WARNING ${#absent[@]} vendored file(s) absent from the slice source:" >&2
+    printf '  %s\n' "${absent[@]}" >&2
+    die "a bundle missing $slice_arch for those files is not universal (AGENTS.md rule 9)"
+  fi
+  echo "vendor_libvlc: merged $merged file(s), $skipped already had $slice_arch"
+  echo "vendor_libvlc: $(lipo -archs "$DEST/lib/libvlc.5.dylib") -> $DEST"
+  echo "vendor_libvlc: ok"
+  exit 0
+fi
 
 # --- rule 3: fail loudly on a bad source ------------------------------------
 [ -d "$VLC_APP" ] || die "no VLC.app at $VLC_APP (set VLC_APP=/path/to/VLC.app)"
@@ -18,10 +89,12 @@ die() { echo "vendor_libvlc: $*" >&2; exit 1; }
 [ -f "$SRC/lib/libvlc.5.dylib" ] || die "no libvlc.5.dylib at $SRC/lib"
 [ -d "$SRC/include/vlc" ] || die "no headers at $SRC/include/vlc"
 
-arch="$(file -b "$SRC/lib/libvlc.5.dylib")"
+# impl: VLC-001 rule 5 — either architecture is a valid starting point; the
+# other one is added afterwards with --merge-slice (rule 5b).
+arch="$(lipo -archs "$SRC/lib/libvlc.5.dylib" 2>/dev/null || echo unknown)"
 case "$arch" in
-  *arm64*) ;;
-  *) die "libvlc.5.dylib is not arm64: $arch" ;;
+  *arm64*|*x86_64*) ;;
+  *) die "libvlc.5.dylib is neither arm64 nor x86_64: $arch" ;;
 esac
 
 ver="$("$SRC/../MacOS/VLC" --version 2>/dev/null | head -1 | sed -n 's/^VLC version \([0-9][0-9.]*\).*/\1/p')"
@@ -92,7 +165,7 @@ PLUGINS=(
 )
 
 # --- copy --------------------------------------------------------------------
-echo "vendor_libvlc: source $VLC_APP (VLC $ver, arm64)"
+echo "vendor_libvlc: source $VLC_APP (VLC $ver, $arch)"
 rm -rf "$DEST/lib" "$DEST/plugins"
 mkdir -p "$DEST/lib" "$DEST/plugins" "$DEST/include"
 

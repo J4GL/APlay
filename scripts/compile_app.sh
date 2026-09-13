@@ -11,6 +11,7 @@
 #   IDENTITY=signing identity         (default "Apple Development")
 #   ENTITLEMENTS=path                 (default Play.entitlements)
 #   PLAY_TIMESTAMP_FLAG               (default --timestamp=none; release uses --timestamp)
+#   PLAY_ARCHS                        (default arm64; release sets "arm64 x86_64")
 #   COMPILE_TIMEOUT / SIGN_TIMEOUT    (defaults 600 / 300)
 # --adhoc signs with `-` instead of a certificate. Mechanics testing only, for
 # machines with no signing identity at all: verify_signing.sh's Team checks will
@@ -56,7 +57,23 @@ fi
 
 [ -f "$ENTITLEMENTS" ] || die "no entitlements file at $ENTITLEMENTS"
 
-SWIFTFLAGS=(-target arm64-apple-macosx14.0 -swift-version 6 -strict-concurrency=complete \
+# impl: NOTARY-001 rule 13 / AGENTS.md rule 9 — `swiftc` builds one architecture
+# per invocation, so a universal binary is one compile per slice joined by
+# `lipo`. Development stays native for speed; release.sh sets both.
+read -r -a ARCHS <<< "${PLAY_ARCHS:-arm64}"
+for a in "${ARCHS[@]}"; do
+  case "$a" in
+    arm64|x86_64) ;;
+    *) die "unsupported architecture '$a' in PLAY_ARCHS" ;;
+  esac
+  lipo -archs "$ROOT/Vendor/libvlc/lib/libvlc.5.dylib" | tr ' ' '\n' | grep -qx "$a" \
+    || die "the vendored libvlc has no $a slice — run
+  VLC_APP_SLICE=/path/to/the-$a/VLC.app scripts/vendor_libvlc.sh --merge-slice
+  (VLC-001 rule 5b). An app slice that cannot load the payload beside it is worse
+  than no slice at all."
+done
+
+SWIFTFLAGS=(-swift-version 6 -strict-concurrency=complete \
   -module-cache-path "$DERIVED/ModuleCache")
 if [ "$CONFIG" = "Release" ]; then
   SWIFTFLAGS+=(-O)
@@ -69,44 +86,63 @@ rm -rf "$STAGE" "$APP"
 mkdir -p "$STAGE/mods" "$STAGE/fw/PlayA11y.framework/Versions/A/Resources" \
          "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-echo "compile_app: PlayA11y framework ($CONFIG)"
-# shellcheck disable=SC2086
-timeout "$COMPILE_TIMEOUT" swiftc -emit-library \
-  -module-name PlayA11y \
-  -emit-module -emit-module-path "$STAGE/mods/PlayA11y.swiftmodule" \
-  "${SWIFTFLAGS[@]}" \
-  -Xlinker -install_name -Xlinker "@rpath/PlayA11y.framework/Versions/A/PlayA11y" \
-  Sources/PlayA11y/A11yID.swift \
-  -o "$STAGE/fw/PlayA11y.framework/Versions/A/PlayA11y"
+echo "compile_app: PlayA11y framework ($CONFIG) [${ARCHS[*]}]"
+fw_slices=()
+for arch in "${ARCHS[@]}"; do
+  slice="$STAGE/PlayA11y-$arch"
+  # A `.swiftmodule` is built for one target: sharing one path across slices
+  # makes the second compile overwrite the first, and the app then fails to
+  # import it for the architecture that lost (measured).
+  mkdir -p "$STAGE/mods/$arch"
+  # shellcheck disable=SC2086
+  timeout "$COMPILE_TIMEOUT" swiftc -emit-library \
+    -module-name PlayA11y \
+    -emit-module -emit-module-path "$STAGE/mods/$arch/PlayA11y.swiftmodule" \
+    -target "$arch-apple-macosx14.0" "${SWIFTFLAGS[@]}" \
+    -Xlinker -install_name -Xlinker "@rpath/PlayA11y.framework/Versions/A/PlayA11y" \
+    Sources/PlayA11y/A11yID.swift \
+    -o "$slice"
+  fw_slices+=("$slice")
+done
+lipo -create "${fw_slices[@]}" -output "$STAGE/fw/PlayA11y.framework/Versions/A/PlayA11y"
 FWROOT="$STAGE/fw/PlayA11y.framework"
 ln -sfn A "$FWROOT/Versions/Current"
 ln -sfn Versions/Current/PlayA11y "$FWROOT/PlayA11y"
 ln -sfn Versions/Current/Resources "$FWROOT/Resources"
 
-echo "compile_app: Play executable ($CONFIG)"
+echo "compile_app: Play executable ($CONFIG) [${ARCHS[*]}]"
 # shellcheck disable=SC2207,SC2086
 SRCS=($(find Sources/Play -name '*.swift' | sort))
 # impl: NOTARY-001 rule 13 — bridging header, libvlc headers, runpath (VLC-001 rule 8)
-timeout "$COMPILE_TIMEOUT" swiftc "${SRCS[@]}" \
-  -module-name Play \
-  "${SWIFTFLAGS[@]}" \
-  -import-objc-header "$ROOT/Sources/Play/Bridging/Play-Bridging-Header.h" \
-  -I "$ROOT/Vendor/libvlc/include" \
-  -Xcc "-I$ROOT/Vendor/libvlc/include" \
-  -I "$STAGE/mods" \
-  -L "$ROOT/Vendor/libvlc/lib" -lvlc \
-  -F "$STAGE/fw" -framework PlayA11y \
-  -framework AppKit \
-  -Xlinker -rpath -Xlinker "@executable_path/../Frameworks" \
-  -o "$APP/Contents/MacOS/Play"
+app_slices=()
+for arch in "${ARCHS[@]}"; do
+  slice="$STAGE/Play-$arch"
+  timeout "$COMPILE_TIMEOUT" swiftc "${SRCS[@]}" \
+    -module-name Play \
+    -target "$arch-apple-macosx14.0" "${SWIFTFLAGS[@]}" \
+    -import-objc-header "$ROOT/Sources/Play/Bridging/Play-Bridging-Header.h" \
+    -I "$ROOT/Vendor/libvlc/include" \
+    -Xcc "-I$ROOT/Vendor/libvlc/include" \
+    -I "$STAGE/mods/$arch" \
+    -L "$ROOT/Vendor/libvlc/lib" -lvlc \
+    -F "$STAGE/fw" -framework PlayA11y \
+    -framework AppKit \
+    -Xlinker -rpath -Xlinker "@executable_path/../Frameworks" \
+    -o "$slice"
+  app_slices+=("$slice")
+done
+lipo -create "${app_slices[@]}" -output "$APP/Contents/MacOS/Play"
 # swiftc -g leaves .dSYM bundles beside their binaries; Xcode keeps them next to
 # the app instead of inside it, so move them before signing seals the layout.
 # The destination is cleared first: rebuilding the same CONFIG must work, and
 # `mv` onto an existing directory nests instead of replacing (seen: rebuild
 # fails with "Directory not empty"). Untouched when no fresh dSYM was produced.
-if [ -d "$APP/Contents/MacOS/Play.dSYM" ]; then
+# With several slices the dSYMs land beside each slice in the staging directory;
+# the one kept is the first architecture's, which is the one anyone symbolicates
+# a local crash with.
+if [ -d "$STAGE/Play-${ARCHS[0]}.dSYM" ]; then
   rm -rf "$PRODUCTS/APlay.app.dSYM"
-  mv "$APP/Contents/MacOS/Play.dSYM" "$PRODUCTS/APlay.app.dSYM"
+  mv "$STAGE/Play-${ARCHS[0]}.dSYM" "$PRODUCTS/APlay.app.dSYM"
 fi
 if [ -d "$STAGE/fw/PlayA11y.framework/Versions/A/PlayA11y.dSYM" ]; then
   rm -rf "$PRODUCTS/PlayA11y.framework.dSYM"

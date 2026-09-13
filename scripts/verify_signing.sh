@@ -21,12 +21,14 @@
 # Usage: verify_signing.sh <path-to-APlay.app> [--require-developer-id] [--require-spctl]
 set -uo pipefail
 
-APP="${1:?usage: verify_signing.sh <APlay.app> [--require-developer-id] [--require-spctl]}"
+APP="${1:?usage: verify_signing.sh <APlay.app> [--require-developer-id] [--require-spctl] [--require-universal]}"
 REQUIRE_DEVID=0
 REQUIRE_SPCTL=0
+REQUIRE_UNIVERSAL=0
 for arg in "${@:2}"; do
   [ "$arg" = "--require-developer-id" ] && REQUIRE_DEVID=1
   [ "$arg" = "--require-spctl" ] && REQUIRE_SPCTL=1
+  [ "$arg" = "--require-universal" ] && REQUIRE_UNIVERSAL=1
 done
 
 TEAM="V786D35WNB"
@@ -91,14 +93,45 @@ else
 fi
 
 # --- dependency resolution --------------------------------------------------
+# A fat file makes `otool -L` print one "path (architecture X):" header per
+# slice, and only the first is a header by position — `tail -n +2` left the
+# second one looking exactly like an absolute dependency (measured on the first
+# universal build). Real dependencies are the tab-indented lines, whatever the
+# number of slices.
 strays=$(for f in "$APP/Contents/PlugIns/vlc"/*.dylib "$APP/Contents/Frameworks"/*.dylib; do
-  otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}'
+  otool -L "$f" 2>/dev/null | grep '^	' | awk '{print $1}'
 done | grep -v '^@rpath' | grep -v '^@executable_path' | grep -v '^/usr/lib' \
      | grep -v '^/System' | grep -v '_plugin.dylib$' | sort -u)
 if [ -z "$strays" ]; then
   ok "no payload dependency outside @rpath / /usr/lib / /System"
 else
   bad "payload depends on paths outside the bundle:"; echo "$strays" | sed 's/^/           /'
+fi
+
+# --- architectures (NOTARY-001 rule 14 / AGENTS.md rule 9) -------------------
+# Every Mach-O, not just the main binary: an Intel slice of Play that cannot
+# load a single plugin is invisible on an Apple Silicon machine, where the arm64
+# half runs perfectly while the shipped half is dead.
+archs_of() { lipo -archs "$1" 2>/dev/null || echo "unreadable"; }
+main_archs="$(archs_of "$APP/Contents/MacOS/Play")"
+if [ $REQUIRE_UNIVERSAL -eq 1 ]; then
+  thin=""
+  while IFS= read -r macho; do
+    a="$(archs_of "$macho")"
+    case "$a" in
+      *arm64*) case "$a" in *x86_64*) continue ;; esac ;;
+    esac
+    thin="$thin${thin:+$'\n'}$(basename "$macho") ($a)"
+  done < <(find "$APP/Contents/MacOS/Play" "$APP/Contents/Frameworks" "$APP/Contents/PlugIns" \
+             -type f \( -name '*.dylib' -o -name 'Play' -o -name 'PlayA11y' \) 2>/dev/null)
+  if [ -z "$thin" ]; then
+    ok "universal: arm64 + x86_64 in every Mach-O"
+  else
+    bad "not universal — $(echo "$thin" | wc -l | tr -d ' ') file(s) missing a slice:"
+    echo "$thin" | head -10 | sed 's/^/           /'
+  fi
+else
+  note "info" "executable: $main_archs"
 fi
 
 # --- Gatekeeper (NOTARY-001 rule 7.7 only when asked, else informational) ----

@@ -60,8 +60,8 @@ targets:
         CFBundleName: APlay
         CFBundleDisplayName: APlay
         CFBundleIconFile: AppIcon
-        CFBundleShortVersionString: "1.0.2"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "1.0.3"
+        CFBundleVersion: "4"
         LSMinimumSystemVersion: "14.0"
         NSHighResolutionCapable: true
         LSApplicationCategoryType: public.app-category.video

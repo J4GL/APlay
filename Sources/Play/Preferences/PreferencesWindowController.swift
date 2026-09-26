@@ -116,13 +116,14 @@ final class PreferencesWindowController: NSObject, NSWindowDelegate {
             self?.apply(languages: codes, for: kind)
         }
 
-        let filterLabel = NSTextField(labelWithString: "Prefer tracks whose name contains")
+        // impl: PREF-FILTER-002 — explain the literal, comma-separated alternatives in both sections.
+        let filterLabel = NSTextField(labelWithString: "Prefer tracks whose name contains any (comma-separated)")
         filterLabel.font = .systemFont(ofSize: 11)
         filterLabel.textColor = .secondaryLabelColor
         filterLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let filter = NSTextField(string: preference.nameFilter)
-        filter.placeholderString = "e.g. forced"
+        filter.placeholderString = "e.g. Full, SDH"
         filter.translatesAutoresizingMaskIntoConstraints = false
         filter.delegate = self
         filter.setAccessibilityIdentifier(

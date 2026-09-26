@@ -24,7 +24,8 @@ final class PreferencesTests: XCTestCase {
     /// string as well as an array.
     private func launch(with fixture: URL,
                         preferences: [String: String] = [:],
-                        waitForPlaying: Bool = true) throws {
+                        waitForPlaying: Bool = true,
+                        readStoredFilters: Bool = false) throws {
         continueAfterFailure = false
         executionTimeAllowance = 120
         let launchedAt = Date()
@@ -38,6 +39,8 @@ final class PreferencesTests: XCTestCase {
         let keys = ["tracks.audio.languages", "tracks.audio.nameFilter",
                     "tracks.subtitle.languages", "tracks.subtitle.nameFilter"]
         for key in keys {
+            // impl: PREF-FILTER-002 — relaunch must read persisted filters, not injected copies.
+            if readStoredFilters && key.hasSuffix(".nameFilter") { continue }
             arguments += ["-\(key)", preferences[key] ?? ""]
         }
         app.launchArguments = arguments
@@ -160,6 +163,64 @@ final class PreferencesTests: XCTestCase {
                           "the filter must never cause a fallthrough to the next language")
     }
 
+    // impl: PREF-FILTER-002 — real Settings edits, libvlc readback, and a fresh launch.
+    func testPREF_FILTER_002CommaSeparatedFiltersApplyAndSurviveRelaunch() throws {
+        let fixture = try FixtureBuilder.twoFrenchAudio10s()
+        try launch(with: fixture, preferences: ["tracks.audio.languages": "fr"])
+        app.typeKey(" ", modifierFlags: [])
+        XCTAssertNotNil(session.waitForEntry("playback.state.changed",
+                                             where: { $0["to"] as? String == "paused" }, timeout: 10))
+        app.typeKey(",", modifierFlags: .command)
+        let settings = app.windows["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        let audioFilter = settings.textFields[A11yID.preferencesAudioNameFilter.rawValue]
+        let subtitleFilter = settings.textFields[A11yID.preferencesSubtitleNameFilter.rawValue]
+        for field in [audioFilter, subtitleFilter] {
+            XCTAssertTrue(field.waitForExistence(timeout: 10))
+            XCTAssertTrue(field.isHittable)
+            XCTAssertEqual(field.placeholderValue, "e.g. Full, SDH")
+        }
+        let labels = settings.staticTexts.matching(
+            NSPredicate(format: "label == %@", "Prefer tracks whose name contains any (comma-separated)"))
+        XCTAssertEqual(labels.count, 2)
+        for label in labels.allElementsBoundByIndex { XCTAssertTrue(label.isHittable) }
+
+        audioFilter.click()
+        audioFilter.typeText("missing, French 2")
+        XCTAssertEqual(audioFilter.value as? String, "missing, French 2")
+        XCTAssertNotNil(session.waitForEntry("preferences.changed", where: {
+            $0["kind"] as? String == "audio" && $0["filter"] as? String == "missing, French 2"
+        }, timeout: 10))
+        let selected = session.waitForEntry("tracks.audio.selected", where: {
+            $0["source"] as? String == "default" && $0["name"] as? String == "French 2"
+        }, timeout: 10)
+        XCTAssertEqual(selected?.payload["applied"] as? Bool, true)
+
+        subtitleFilter.click()
+        subtitleFilter.typeText("Full, SDH")
+        XCTAssertEqual(subtitleFilter.value as? String, "Full, SDH")
+        XCTAssertNotNil(session.waitForEntry("preferences.changed", where: {
+            $0["kind"] as? String == "subtitle" && $0["filter"] as? String == "Full, SDH"
+        }, timeout: 10))
+
+        app.terminate()
+        try launch(with: fixture, preferences: ["tracks.audio.languages": "fr"], readStoredFilters: true)
+        let restored = session.waitForEntry("preferences.restored", timeout: 10)
+        XCTAssertEqual(restored?.payload["audioFilter"] as? String, "missing, French 2")
+        XCTAssertEqual(restored?.payload["subtitleFilter"] as? String, "Full, SDH")
+        let selectedAgain = session.waitForEntry("tracks.audio.selected", where: {
+            $0["source"] as? String == "default" && $0["name"] as? String == "French 2"
+        }, timeout: 10)
+        XCTAssertEqual(selectedAgain?.payload["applied"] as? Bool, true)
+        app.typeKey(",", modifierFlags: .command)
+        let reopened = app.windows["Settings"]
+        XCTAssertTrue(reopened.waitForExistence(timeout: 10))
+        XCTAssertEqual(reopened.textFields[A11yID.preferencesAudioNameFilter.rawValue].value as? String,
+                       "missing, French 2")
+        XCTAssertEqual(reopened.textFields[A11yID.preferencesSubtitleNameFilter.rawValue].value as? String,
+                       "Full, SDH")
+    }
+
     // MARK: - H4 — a change reaches the media already playing
 
     /// impl: PREF-001-H4 rules 12, 14, 16, 19 — ⌘, opens the window, adding a
@@ -233,7 +294,7 @@ final class PreferencesTests: XCTestCase {
             .textFields[A11yID.preferencesAudioNameFilter.rawValue]
         XCTAssertTrue(filter.waitForExistence(timeout: 10))
         filter.click()
-        filter.typeText("English")
+        filter.typeText("missing, English")
 
         session.waitForEntry("preferences.changed",
                              where: { $0["kind"] as? String == "audio" }, timeout: 10)

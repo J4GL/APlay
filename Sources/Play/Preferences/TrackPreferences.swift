@@ -28,7 +28,7 @@ struct TrackLanguagePreference: Equatable, Sendable {
     /// ISO 639-1, lowercase, in the user's order. Empty means "use the system
     /// list" (rule 3) — it is not the same thing as "prefer nothing".
     var languages: [String] = []
-    /// Empty means no tie-breaker (rule 5).
+    /// impl: PREF-FILTER-001 — comma-separated literal alternatives; empty means no tie-breaker.
     var nameFilter: String = ""
 
     static let unset = TrackLanguagePreference()

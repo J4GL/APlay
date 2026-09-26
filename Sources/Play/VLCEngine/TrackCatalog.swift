@@ -21,12 +21,14 @@ struct MediaTrack: Equatable, Sendable {
     /// libvlc did report would be unmatchable without this.
     var searchText: String = ""
 
-    /// impl: PREF-001 rule 6 — the filter matches the shown name *and* the raw
-    /// description, case- and diacritic-insensitively.
+    /// impl: PREF-FILTER-001 / PREF-001 rule 6 — any comma-separated literal term
+    /// can match the displayed name or raw description, using the existing localized search.
     nonisolated func matches(nameFilter: String) -> Bool {
-        let filter = nameFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !filter.isEmpty else { return false }
-        return (displayName + " " + searchText).localizedCaseInsensitiveContains(filter)
+        let text = displayName + " " + searchText
+        return nameFilter.split(separator: ",").contains { piece in
+            let term = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !term.isEmpty && text.localizedCaseInsensitiveContains(term)
+        }
     }
 }
 

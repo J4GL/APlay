@@ -1,7 +1,9 @@
 // impl: VLC-002 rules 1-3, 5 — the sole owner of libvlc_media_player_t.
 //
-// This is the ONLY file that calls libvlc_media_player_* (docs/call-graph.md
-// sole-owner table). Everything else goes through TransportController.
+// This is the ONLY file that calls libvlc_media_player_* on the *playback*
+// player (docs/call-graph.md sole-owner table). Everything else goes through
+// TransportController. The seek thumbnail's separate, silent preview player is
+// ThumbnailExtractor's alone (PLAY-THUMB-006).
 
 import AppKit
 import Foundation

@@ -20,6 +20,8 @@ public enum A11yID: String, CaseIterable, Sendable {
     case hudSeekBar               = "play.hud.seekBar"
     case hudSeekBarKnob           = "play.hud.seekBarKnob"
     case hudSeekPreview           = "play.hud.seekPreview"
+    /// impl: PLAY-THUMB-006 — the frame thumbnail above the hover time.
+    case hudSeekThumbnail         = "play.hud.seekThumbnail"
     case hudElapsedTime           = "play.hud.elapsedTime"
     case hudRemainingTime         = "play.hud.remainingTime"
     case hudVolumeSlider          = "play.hud.volumeSlider"

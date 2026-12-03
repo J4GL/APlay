@@ -83,6 +83,10 @@ public enum LogEvent: String, Sendable {
     case playbackSeekScrub    = "playback.seek.scrub"
     case playbackSeekScrubPause = "playback.seek.scrubPause"
     case playbackSeekRejected = "playback.seek.rejected"
+    // seek thumbnail / PLAY-THUMB
+    case playbackSeekThumbnailShown    = "playback.seek.thumbnail.shown"
+    case playbackSeekThumbnailFailed   = "playback.seek.thumbnail.failed"
+    case playbackSeekThumbnailReleased = "playback.seek.thumbnail.released"
     case playbackVolumeChanged = "playback.volume.changed"
     case playbackMuteChanged   = "playback.mute.changed"
 

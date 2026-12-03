@@ -22,8 +22,9 @@ installed.
   the HUD's own backdrop included; an 8 pt dead band around each control means missing a small
   button does not fling the window across the desktop
 - **Open anything** — ⌘O, drag and drop, Finder "Open With", or a command-line path
-- **Playback** — play/pause, scrub with a hover time preview, keyboard seek, 0–125 % volume with
-  headroom for quiet dialogue, and per-file resume offered as a toast rather than a silent jump
+- **Playback** — play/pause, scrub with a hover time and frame-thumbnail preview, keyboard seek,
+  0–125 % volume with headroom for quiet dialogue, and per-file resume offered as a toast rather
+  than a silent jump
 - **Subtitles** — embedded tracks, dropped `.srt`/`.ass`, automatic sidecar discovery, delay
   adjustment for files that run out of sync
 - **Audio tracks** — dual-audio and commentary selection, with channel layout shown where it
@@ -67,7 +68,9 @@ land at 7 s?" answerable by looking at the picture.
 
 Running them needs the XCTest/XCUITest runners, which ship only with full Xcode (`xcodebuild test`)
 — not available from the Command Line Tools alone, so there is no test script in this checkout.
-`scripts/build.sh` and `scripts/make_fixtures.sh` work without Xcode.
+`scripts/build.sh` and `scripts/make_fixtures.sh` work without Xcode. The seek-thumbnail tests also
+need `scripts/make_container_fixtures.sh` (requires `ffmpeg`), which copies the colour bars into
+MOV, MKV, AVI, WebM and MPEG-TS.
 
 ## Project status
 

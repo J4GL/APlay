@@ -24,6 +24,9 @@ final class SeekBar: NSView {
 
     /// impl: CTRL-001 rule 5 — a drag suppresses auto-hide; set by HUDView.
     var onDragStateChange: ((Bool) -> Void)?
+    /// impl: PLAY-THUMB-006, 009 — the hovered time and the pointer's x in this
+    /// view, or `nil` when the pointer leaves. Set by HUDView.
+    var onHover: ((_ hover: (ms: Int, x: CGFloat)?) -> Void)?
 
     init(seeker: SeekController, state: PlaybackState) {
         self.seeker = seeker
@@ -41,8 +44,9 @@ final class SeekBar: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("Play builds no nibs") }
 
-    /// impl: PLAY-002 rule 8 — a timestamp above the pointer. No thumbnail: a
-    /// second decoder is out of proportion for this player.
+    /// impl: PLAY-002 rule 8 — a timestamp above the pointer. The frame
+    /// thumbnail above it (PLAY-THUMB) lives in HUDView, whose bounds do not
+    /// clip it the way this view's would.
     private func installPreview() {
         preview.translatesAutoresizingMaskIntoConstraints = false
         preview.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
@@ -112,27 +116,38 @@ final class SeekBar: NSView {
         trackingArea = area
     }
 
+    /// impl: PLAY-002 rule 8 · PLAY-THUMB-006 — entering *is* hovering. A
+    /// pointer that arrives and stops sends `mouseEntered` and no
+    /// `mouseMoved`, and used to get neither the time nor the thumbnail.
     override func mouseEntered(with event: NSEvent) {
         isHovered = true
-        needsDisplay = true
+        updateHover(with: event)
     }
 
     override func mouseExited(with event: NSEvent) {
         isHovered = false
         preview.isHidden = true
         needsDisplay = true
+        onHover?(nil)
     }
 
     /// impl: PLAY-002 rule 8
     override func mouseMoved(with event: NSEvent) {
+        updateHover(with: event)
+    }
+
+    /// impl: PLAY-002 rule 8 · PLAY-THUMB-006 — the time preview, and the
+    /// hovered time handed to HUDView for the thumbnail.
+    private func updateHover(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        preview.stringValue = TimeFormat.string(
-            forMs: positionMs(atX: point.x), lengthMs: state.lengthMs)
+        let ms = positionMs(atX: point.x)
+        preview.stringValue = TimeFormat.string(forMs: ms, lengthMs: state.lengthMs)
         preview.sizeToFit()
         preview.setFrameOrigin(NSPoint(x: point.x - preview.frame.width / 2,
                                        y: bounds.maxY - preview.frame.height))
         preview.isHidden = !state.isSeekable
         needsDisplay = true
+        onHover?((ms, point.x))
     }
 
     // MARK: - Click and drag

@@ -32,6 +32,10 @@ final class HUDView: NSView {
     /// impl: CTRL-001 rules 1, 16-18 — the name of the current queue item.
     private let titleView = HUDTitleView()
     private let seekBar: SeekBar
+    /// impl: PLAY-THUMB-002, 006 — above the seek bar, outside its clipping.
+    private let thumbnailView = SeekThumbnailView()
+    /// impl: PLAY-THUMB-002 — where the pointer last was, in this view.
+    private var thumbnailPointerX: CGFloat = 0
     private let volumeSlider: VolumeSlider
     private let elapsedLabel = NSTextField(labelWithString: "0:00")
     private let remainingLabel = NSTextField(labelWithString: "-0:00")
@@ -58,6 +62,13 @@ final class HUDView: NSView {
     /// impl: LIST-002 rule 2 — set by AppDelegate; the panel is built with the
     /// HUD and owned by the content root.
     weak var queuePanel: QueueOverlayView?
+
+    /// impl: PLAY-THUMB-006 — set by AppDelegate, which owns the decoder.
+    var thumbnails: SeekThumbnailController? {
+        didSet {
+            thumbnails?.onDisplay = { [weak self] image in self?.displayThumbnail(image) }
+        }
+    }
 
     /// impl: CTRL-001 rule 5 — pointer-inside and drag suppressions, paired.
     var onSuppress: ((HUDSuppression) -> Void)?
@@ -156,6 +167,18 @@ final class HUDView: NSView {
         seekBar.onDragStateChange = { [weak self] dragging in
             guard let self else { return }
             dragging ? onSuppress?(.dragInProgress) : onRelease?(.dragInProgress)
+            // impl: PLAY-THUMB-008
+            thumbnails?.dragChanged(dragging)
+        }
+        // impl: PLAY-THUMB-006, 009 — hover in, hover out.
+        seekBar.onHover = { [weak self] hover in
+            guard let self else { return }
+            guard let hover else {
+                thumbnails?.hoverEnded()
+                return
+            }
+            thumbnailPointerX = convert(NSPoint(x: hover.x, y: 0), from: seekBar).x
+            thumbnails?.hover(atMs: hover.ms)
         }
     }
 
@@ -209,6 +232,9 @@ final class HUDView: NSView {
         addSubview(closeButton)
         titleView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(titleView)
+        // impl: PLAY-THUMB-002 — framed by hand from ThumbnailPlan, not by
+        // constraints: it follows the pointer.
+        addSubview(thumbnailView)
 
         NSLayoutConstraint.activate([
             seekBar.leadingAnchor.constraint(equalTo: elapsedLabel.trailingAnchor, constant: 4),
@@ -321,6 +347,22 @@ final class HUDView: NSView {
     /// Called by AppDelegate, beside the fade it pairs with.
     func setHUDVisible(_ visible: Bool) {
         titleView.setHUDVisible(visible)
+        // impl: PLAY-THUMB shared rules (idle) — nobody can hover a hidden bar.
+        if !visible {
+            thumbnailView.display(nil)
+            thumbnails?.release(reason: .hudHidden)
+        }
+    }
+
+    /// impl: PLAY-THUMB-002, 006 — placed at the pointer, sized from the
+    /// picture's ratio, clamped inside the HUD.
+    private func displayThumbnail(_ image: CGImage?) {
+        if image != nil, let thumbnails {
+            thumbnailView.frame = ThumbnailPlan.frame(
+                size: thumbnails.thumbnailSize, pointerX: thumbnailPointerX,
+                above: seekBar.frame.maxY, in: bounds)
+        }
+        thumbnailView.display(image)
     }
 
     /// impl: TRACK-001 rule 7 / TRACK-003 rule 7 — the menu route into the same

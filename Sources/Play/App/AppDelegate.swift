@@ -29,6 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// impl: WIN-003 rule 5 — held for the session; both its references
     /// (the window and the player) are `unowned`.
     private var aspectRatio: AspectRatioLock?
+    /// impl: PLAY-THUMB-006 — handed to the HUD; told about miniaturise/hide.
+    private var thumbnails: SeekThumbnailController?
+    private var thumbnailObservers: [NSObjectProtocol] = []
     private var commands: AppCommands?
     private var opener: FileOpener?
     private var dropTarget: DropTarget?
@@ -205,7 +208,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // now, and not before; re-deciding the default is what reads it back.
         state.onPlaybackStarted = { audioTracks.applyDefault() }
         // impl: TRACK-001 rule 6 · TRACK-002 rule 5 · TRACK-003 rule 9
+        // impl: PLAY-THUMB-006 — the thumbnail decoder: a second, silent
+        // player on the same libvlc instance, created lazily on first hover.
+        let thumbnails = SeekThumbnailController(
+            extractor: ThumbnailExtractor(runtime: VLCRuntime.shared),
+            state: state,
+            currentURL: { [weak self] in self?.queue.current?.url },
+            displayAspectRatio: { [weak self] in self?.aspectRatio?.lockedRatio },
+            backingScale: { [weak window] in window?.backingScaleFactor ?? 2 })
+        self.thumbnails = thumbnails
+        // impl: PLAY-THUMB shared rules (idle) — nothing on screen, nothing kept.
+        thumbnailObservers = [
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.didMiniaturizeNotification, object: window, queue: .main
+            ) { _ in MainActor.assumeIsolated { thumbnails.windowMiniaturized() } },
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.didHideNotification, object: nil, queue: .main
+            ) { _ in MainActor.assumeIsolated { thumbnails.release(reason: .appHidden) } },
+        ]
         state.onMediaChanged = {
+            thumbnails.mediaChanged()
             catalog.resetForNewMedia()
             subtitles.resetForNewMedia()
             audioTracks.resetForNewMedia()
@@ -334,6 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.window?.close()
         }
         hud.queuePanel = panel
+        hud.thumbnails = thumbnails
         hud.translatesAutoresizingMaskIntoConstraints = false
         hud.alphaValue = 0
         contentRoot?.addSubview(hud)

@@ -29,6 +29,16 @@ final class ThumbnailPlanTests: XCTestCase {
             XCTAssertEqual(ThumbnailPlan.bucketMs(forMs: row.ms, lengthMs: row.lengthMs),
                            row.expected, "PLAY-THUMB-001 \(row.name)")
         }
+        let midpoints: [(name: String, lengthMs: Int, bucketMs: Int, expected: Int)] = [
+            ("midpoint, short media", 10_000, 2_000, 2_500),
+            ("midpoint, long media", 7_200_000, 972_000, 990_000),
+            ("midpoint, last bucket cut short", 10_400, 10_000, 10_200),
+            ("midpoint, unknown length", 0, 0, 0),
+        ]
+        for row in midpoints {
+            XCTAssertEqual(ThumbnailPlan.decodeMs(forBucketMs: row.bucketMs, lengthMs: row.lengthMs),
+                           row.expected, "PLAY-THUMB-001 \(row.name)")
+        }
     }
 
     /// impl: PLAY-THUMB-002

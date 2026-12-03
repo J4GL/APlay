@@ -23,10 +23,23 @@ enum ThumbnailPlan {
     /// the media: hovering the very end asks for the last bucket, not one past it.
     static func bucketMs(forMs ms: Int, lengthMs: Int) -> Int {
         guard lengthMs > 0 else { return 0 }
-        let bucket = max(minimumBucketMs, lengthMs / bucketsPerMedia)
+        let bucket = bucketSizeMs(lengthMs: lengthMs)
         let lastStart = ((lengthMs - 1) / bucket) * bucket
         let clamped = min(max(0, ms), lengthMs)
         return min((clamped / bucket) * bucket, lastStart)
+    }
+
+    /// impl: PLAY-THUMB-001 — the time a bucket is decoded at: its midpoint,
+    /// or the midpoint of what is left of it before the end. Never the start:
+    /// libvlc asked for a frame boundary displays the frame *before* it.
+    static func decodeMs(forBucketMs bucketMs: Int, lengthMs: Int) -> Int {
+        guard lengthMs > 0 else { return 0 }
+        let end = min(bucketMs + bucketSizeMs(lengthMs: lengthMs), lengthMs)
+        return (bucketMs + end) / 2
+    }
+
+    private static func bucketSizeMs(lengthMs: Int) -> Int {
+        max(minimumBucketMs, lengthMs / bucketsPerMedia)
     }
 
     /// impl: PLAY-THUMB-002 — 160 pt wide at the picture's ratio, capped at

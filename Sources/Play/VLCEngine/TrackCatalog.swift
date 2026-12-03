@@ -85,7 +85,7 @@ struct TrackNameFilter: Sendable {
     /// touching either end. Case-insensitive, literal (no regex).
     nonisolated static func containsWord(_ word: String, in text: String) -> Bool {
         var searchRange = text.startIndex..<text.endIndex
-        while let found = text.range(of: word, options: [.caseInsensitive], range: searchRange) {
+        while let found = text.range(of: word, options: [.caseInsensitive], range: searchRange, locale: .current) {
             let before = found.lowerBound == text.startIndex ? nil : text[text.index(before: found.lowerBound)]
             let after = found.upperBound == text.endIndex ? nil : text[found.upperBound]
             let touches = { (c: Character?) in c.map { $0.isLetter || $0.isNumber } ?? false }

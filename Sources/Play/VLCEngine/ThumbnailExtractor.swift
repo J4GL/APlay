@@ -203,7 +203,10 @@ final class ThumbnailExtractor {
     private func open(url: URL, atMs: Int, width: Int, height: Int, generation: Int) {
         let sink = FrameSink(width: width, height: height)
         sink.onFrame = deliveryHandler()
-        sink.onTaken = { [weak self] in self?.pauseAfterFrame() }
+        sink.onTaken = { [weak self, weak sink] in
+            guard let sink else { return }
+            self?.pauseAfterFrame(of: sink)
+        }
         let engine = engine
         sink.onRepeatHeld = { [weak sink] generation in
             engine.asyncAfter(deadline: .now() + FrameSink.repeatGrace) { [weak sink] in
@@ -263,10 +266,12 @@ final class ThumbnailExtractor {
     }
 
     /// Called from the vout thread through `FrameSink.onTaken`; the pause itself
-    /// is queued on `engine`, never made from the callback.
-    private nonisolated func pauseAfterFrame() {
+    /// is queued on `engine`, never made from the callback. Only the player
+    /// that took the frame is paused: by the time this runs, `preview` may be
+    /// one opened since for another media or size, still waiting for its first.
+    private nonisolated func pauseAfterFrame(of sink: FrameSink) {
         engine.async { [self] in
-            guard let preview else { return }
+            guard let preview, preview.sink === sink else { return }
             libvlc_media_player_set_pause(preview.player, 1)
         }
     }

@@ -207,7 +207,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // impl: TRACK-003 rule 12 — libvlc has selected its own audio stream by
         // now, and not before; re-deciding the default is what reads it back.
         state.onPlaybackStarted = { audioTracks.applyDefault() }
-        // impl: TRACK-001 rule 6 · TRACK-002 rule 5 · TRACK-003 rule 9
         // impl: PLAY-THUMB-006 — the thumbnail decoder: a second, silent
         // player on the same libvlc instance, created lazily on first hover.
         let thumbnails = SeekThumbnailController(
@@ -226,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 forName: NSApplication.didHideNotification, object: nil, queue: .main
             ) { _ in MainActor.assumeIsolated { thumbnails.release(reason: .appHidden) } },
         ]
+        // impl: TRACK-001 rule 6 · TRACK-002 rule 5 · TRACK-003 rule 9 · PLAY-THUMB shared rules
         state.onMediaChanged = {
             thumbnails.mediaChanged()
             catalog.resetForNewMedia()

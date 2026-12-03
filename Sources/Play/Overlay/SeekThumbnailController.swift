@@ -13,7 +13,7 @@ import AppKit
 final class SeekThumbnailController {
     /// impl: PLAY-THUMB shared rules — why the preview player was let go.
     enum ReleaseReason: String {
-        case hoverEnded, hudHidden, mediaChanged, miniaturized, appHidden
+        case hoverEnded, hudHidden, mediaChanged, miniaturized, appHidden, decodeTimeout
     }
 
     /// impl: PLAY-THUMB-004 — a decode slower than this is a failure.
@@ -110,7 +110,7 @@ final class SeekThumbnailController {
         }
         // impl: PLAY-THUMB-006 rule "previous stays" — until the frame arrives.
         onDisplay?(shownImage)
-        perform(requests.request(bucketMs: bucket))
+        perform(requests.request(bucketMs: bucket).start)
     }
 
     /// impl: PLAY-THUMB-009 — the pointer left the bar.
@@ -143,6 +143,9 @@ final class SeekThumbnailController {
         timeout = nil
         requests.reset()
         startedAt.removeAll()
+        // A bucket whose decode was dropped here must be asked for again, not
+        // taken for one already on screen.
+        hoveredBucketMs = nil
         if extractor.release() {
             log(.playbackSeekThumbnailReleased, .info, ["reason": reason.rawValue])
         }
@@ -169,11 +172,8 @@ final class SeekThumbnailController {
 
     // MARK: - Requests
 
-    private func perform(_ action: ThumbnailRequests.Action) {
-        if let failed = action.failedBucketMs {
-            log(.playbackSeekThumbnailFailed, .info, ["reason": "timeout", "bucketMs": failed])
-        }
-        guard let start = action.start else { return }
+    private func perform(_ start: ThumbnailRequests.Start?) {
+        guard let start else { return }
         guard let url = currentURL() else {
             requests.reset()
             return
@@ -206,12 +206,23 @@ final class SeekThumbnailController {
         if bucket == hoveredBucketMs {
             show(image, bucketMs: bucket, cached: false, latencyMs: latency)
         }
-        perform(requests.delivered(generation: generation))
+        perform(requests.delivered(generation: generation).start)
     }
 
+    /// impl: PLAY-THUMB-004 — a stuck decoder is replaced, never reused: a
+    /// seek on it would re-arm the sink, and the late frame of the decode that
+    /// timed out would be taken as the next bucket's. The next request
+    /// cold-starts at its own `:start-time` instead.
     private func timedOut(generation: Int) {
         startedAt[generation] = nil
-        perform(requests.timedOut(generation: generation))
+        let action = requests.timedOut(generation: generation)
+        guard let failed = action.failedBucketMs else { return }
+        log(.playbackSeekThumbnailFailed, .info, ["reason": "timeout", "bucketMs": failed])
+        if extractor.release() {
+            log(.playbackSeekThumbnailReleased, .info,
+                ["reason": ReleaseReason.decodeTimeout.rawValue])
+        }
+        perform(action.start)
     }
 
     private func playerUnavailable(generation: Int) {

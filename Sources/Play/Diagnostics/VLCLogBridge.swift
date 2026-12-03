@@ -25,7 +25,7 @@ final class VLCLogBridge: @unchecked Sendable {
     /// impl: VLC-001 rule 19 — the option prefixes whose absence is a designed
     /// consequence of the plugin allowlist, not a defect. Nothing else is demoted.
     static let expectedMissingOptions = [
-        "vmem-", "amem-", "marq-", "logo-", "equalizer-",
+        "amem-", "marq-", "logo-", "equalizer-",
         "contrast", "brightness", "hue", "saturation", "gamma",
     ]
 

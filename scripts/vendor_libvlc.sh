@@ -143,6 +143,9 @@ PLUGINS=(
 
   # video_output — macOS. caopengllayer is what set_nsobject renders into.
   vout_macosx caopengllayer glconv_cvpx vdummy
+  # vmem — memory output behind libvlc_video_set_callbacks: the seek-bar
+  # thumbnail decoder (PLAY-THUMB-006) renders frames into a buffer with it.
+  vmem
 
   # video_chroma / video_filter — format conversion and rotation metadata
   swscale i420_rgb i420_yuy2 i422_i420 i422_yuy2 yuy2_i420 yuy2_i422

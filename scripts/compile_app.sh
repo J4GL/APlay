@@ -202,7 +202,7 @@ ICNS="$ROOT/Sources/Play/Resources/AppIcon.icns"
 [ -f "$ICNS" ] || die "no app icon at $ICNS — run scripts/make_app_icon.sh"
 cp "$ICNS" "$APP/Contents/Resources/AppIcon.icns"
 
-# impl: VLC-001 rule 7 — dylibs + versioned symlinks, 133 plugins
+# impl: VLC-001 rule 7 — dylibs + versioned symlinks, 134 plugins
 mkdir -p "$APP/Contents/Frameworks" "$APP/Contents/PlugIns/vlc"
 cp -a "$ROOT/Vendor/libvlc/lib/." "$APP/Contents/Frameworks/"
 cp -a "$ROOT/Vendor/libvlc/plugins/." "$APP/Contents/PlugIns/vlc/"

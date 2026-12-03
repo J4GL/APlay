@@ -32,7 +32,7 @@ for arg in "${@:2}"; do
 done
 
 TEAM="V786D35WNB"
-EXPECTED_PLUGINS=133
+EXPECTED_PLUGINS=134
 fail=0
 note() { printf '  %-7s %s\n' "$1" "$2"; }
 bad()  { note "FAIL" "$1"; fail=1; }

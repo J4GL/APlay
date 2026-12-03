@@ -235,8 +235,7 @@ final class AppCommands {
         // state; the menu asks it to toggle rather than keeping a second copy.
         case .toggleShuffle:
             guard let onToggleShuffle, advancer.hasQueue else { return false }
-            onToggleShuffle()
-            return true
+            return onToggleShuffle()
 
         // impl: LIST-002 rule 10 — ⌫ removes the selected row, and means
         // nothing anywhere else.

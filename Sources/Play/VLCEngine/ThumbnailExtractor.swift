@@ -20,29 +20,17 @@ import Foundation
 /// asks: "is anyone waiting for this frame?". Shared between the vout thread
 /// and the engine queue, so every mutable field is behind `lock`.
 private final class FrameSink: @unchecked Sendable {
-    /// impl: PLAY-THUMB-006 — how long a repeat of the previous frame is held
-    /// back after a seek, waiting for a frame that differs.
-    static let repeatGrace: TimeInterval = 0.15
-
     let width: Int
     let height: Int
     let pitch: Int
     let buffer: UnsafeMutableRawPointer
     private let lock = NSLock()
     private var awaitingGeneration: Int?
-    private var rejectsRepeat = false
-    /// The bytes of the last frame handed out, for the repeat check.
-    private var previous: Data?
-    /// A repeat seen while waiting: delivered if nothing better comes.
-    private var heldRepeat: (data: Data, generation: Int)?
     /// Set once by the owner before the first frame; called on the vout thread.
     nonisolated(unsafe) var onFrame: (@Sendable (CGImage, Int) -> Void)?
     /// Called on the vout thread right after a frame was taken, so the owner can
     /// pause the player (from its own queue, never from here).
     nonisolated(unsafe) var onTaken: (@Sendable () -> Void)?
-    /// Called on the vout thread when a repeat is held back, so the owner can
-    /// arm `repeatGrace` (on its own queue).
-    nonisolated(unsafe) var onRepeatHeld: (@Sendable (Int) -> Void)?
 
     init(width: Int, height: Int) {
         self.width = width
@@ -54,21 +42,16 @@ private final class FrameSink: @unchecked Sendable {
 
     deinit { buffer.deallocate() }
 
-    /// `rejectingRepeat`: after a seek of a running player, the first frame
-    /// libvlc displays is sometimes the previous picture shown again (measured:
-    /// intermittent, MP4 second 1 showed second 0). A cold start has no previous
-    /// picture and needs no check.
-    func await(generation: Int, rejectingRepeat: Bool) {
+    /// Armed after `set_media` has stopped the previous input, so nothing that
+    /// input decoded can be displayed after it: the first frame is this one's.
+    func await(generation: Int) {
         lock.lock(); defer { lock.unlock() }
         awaitingGeneration = generation
-        rejectsRepeat = rejectingRepeat
-        heldRepeat = nil
     }
 
     func stopAwaiting() {
         lock.lock(); defer { lock.unlock() }
         awaitingGeneration = nil
-        heldRepeat = nil
     }
 
     /// The vout thread's half. Copies only when a frame is wanted: playback that
@@ -76,31 +59,8 @@ private final class FrameSink: @unchecked Sendable {
     func displayed() {
         lock.lock()
         guard let generation = awaitingGeneration else { lock.unlock(); return }
-        let data = Data(bytes: buffer, count: pitch * height)
-        if rejectsRepeat, data == previous {
-            let first = heldRepeat == nil
-            if first { heldRepeat = (data, generation) }
-            lock.unlock()
-            if first { onRepeatHeld?(generation) }
-            return
-        }
-        take(data, generation: generation)
-    }
-
-    /// The grace ran out with nothing newer: the scene really did not change
-    /// (a black stretch, a still), so the repeat is the right frame after all.
-    func releaseHeldRepeat(generation: Int) {
-        lock.lock()
-        guard awaitingGeneration == generation, let held = heldRepeat,
-              held.generation == generation else { lock.unlock(); return }
-        take(held.data, generation: generation)
-    }
-
-    /// Called with `lock` held; releases it before leaving the sink.
-    private func take(_ data: Data, generation: Int) {
         awaitingGeneration = nil
-        heldRepeat = nil
-        previous = data
+        let data = Data(bytes: buffer, count: pitch * height)
         lock.unlock()
 
         guard let provider = CGDataProvider(data: data as CFData),
@@ -166,17 +126,19 @@ final class ThumbnailExtractor {
     var isActive: Bool { current != nil }
 
     /// impl: PLAY-THUMB-006 — decode the frame at `atMs` of `url`, at
-    /// `width` × `height` pixels. The first request for a media builds the
-    /// preview player and starts it at that time; later ones seek it.
+    /// `width` × `height` pixels. The first request for a media and size builds
+    /// the preview player; every request is a cold start at `atMs` on it.
     func request(url: URL, atMs: Int, width: Int, height: Int, generation: Int) {
         if let current, current.url != url || current.width != width || current.height != height {
             release()
         }
         if current == nil {
             current = (url, width, height)
-            open(url: url, atMs: atMs, width: width, height: height, generation: generation)
-        } else {
-            seek(toMs: atMs, generation: generation)
+            open(url: url, width: width, height: height, generation: generation)
+        }
+        engine.async { [self] in
+            guard let preview else { return }
+            start(preview, atMs: atMs, generation: generation)
         }
     }
 
@@ -200,18 +162,14 @@ final class ThumbnailExtractor {
 
     // MARK: - Engine side
 
-    private func open(url: URL, atMs: Int, width: Int, height: Int, generation: Int) {
+    /// The player and its memory output, built once per media and size; the
+    /// request that triggered it is queued right behind on `engine`.
+    private func open(url: URL, width: Int, height: Int, generation: Int) {
         let sink = FrameSink(width: width, height: height)
         sink.onFrame = deliveryHandler()
         sink.onTaken = { [weak self, weak sink] in
             guard let sink else { return }
             self?.pauseAfterFrame(of: sink)
-        }
-        let engine = engine
-        sink.onRepeatHeld = { [weak sink] generation in
-            engine.asyncAfter(deadline: .now() + FrameSink.repeatGrace) { [weak sink] in
-                sink?.releaseHeldRepeat(generation: generation)
-            }
         }
         engine.async { [self] in
             guard let instance, let player = libvlc_media_player_new(instance) else {
@@ -223,32 +181,19 @@ final class ThumbnailExtractor {
             let context = Unmanaged.passUnretained(sink).toOpaque()
             libvlc_video_set_callbacks(player, vmemLock, vmemUnlock, vmemDisplay, context)
             libvlc_video_set_format(player, "RV32", UInt32(width), UInt32(height), UInt32(sink.pitch))
-            let preview = PreviewPlayer(player: player, sink: sink, url: url)
-            self.preview = preview
-            start(preview, atMs: atMs, generation: generation)
+            preview = PreviewPlayer(player: player, sink: sink, url: url)
         }
     }
 
-    /// impl: PLAY-THUMB-006 — later requests seek the paused player.
-    /// Measured on the colour bars in six containers: 3-11 ms a frame, against
-    /// 8-25 ms for a cold start each time — and on MPEG-TS a cold start cannot
-    /// seek at all before it has seen a PCR, so it decoded from the beginning
-    /// (≈ 400 ms at 5 s, linear in the position). The one hazard, a repeat of
-    /// the previous picture, is FrameSink's to catch.
-    private func seek(toMs ms: Int, generation: Int) {
-        engine.async { [self] in
-            guard let preview else { return }
-            preview.sink.await(generation: generation, rejectingRepeat: true)
-            libvlc_media_player_set_time(preview.player, libvlc_time_t(ms))
-        }
-    }
-
-    /// impl: PLAY-THUMB-006 — the first request of a media: a cold start at
-    /// `:start-time`. The first frame it displays is the one at that time.
-    /// Software decoding: Video Toolbox's surfaces stalled the vmem path on
-    /// MPEG-TS (`pic_holder_wait timed out` every 200 ms, no frame), and for a
-    /// 320-px picture avcodec was faster anyway (9 ms against 20 ms on the
-    /// MP4). Runs on `engine` only.
+    /// impl: PLAY-THUMB shared rules ("a cold start per request") — replace
+    /// the media with one that starts at `atMs`; the first frame it displays is
+    /// the one at that time. `set_media` stops the previous input before it
+    /// returns, so nothing it decoded can be taken for this request, and there
+    /// is no paused player to seek: measured, a seek timed out on nearly every
+    /// hover of a 5-minute MPEG-TS and could deliver a stale picture anywhere,
+    /// while this costs ≈ 10 ms more. Software decoding: Video Toolbox's
+    /// surfaces stalled the vmem path on MPEG-TS, and for a 320-px picture
+    /// avcodec was faster anyway. Runs on `engine` only.
     private nonisolated func start(_ preview: PreviewPlayer, atMs: Int, generation: Int) {
         guard let instance, let media = preview.url.isFileURL
                 ? libvlc_media_new_path(instance, preview.url.path)
@@ -261,7 +206,7 @@ final class ThumbnailExtractor {
         }
         libvlc_media_player_set_media(preview.player, media)
         libvlc_media_release(media)
-        preview.sink.await(generation: generation, rejectingRepeat: false)
+        preview.sink.await(generation: generation)
         libvlc_media_player_play(preview.player)
     }
 
@@ -284,6 +229,8 @@ final class ThumbnailExtractor {
         }
     }
 
+    /// `libvlc_media_player_new` failed: there is no player, so the request
+    /// queued behind `open` found none and was dropped.
     private func playerUnavailable(_ generation: Int) {
         current = nil
         onPlayerUnavailable?(generation)

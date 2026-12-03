@@ -2,7 +2,7 @@
 //
 // What proves *which* frame a thumbnail shows is the colour-bars fixture: one
 // flat background colour per second. The reference is not a palette table but
-// the player's own picture at that second during normal playback — libvlc's
+// the player's own picture of the MP4 at that second during normal playback — libvlc's
 // two render paths (OpenGL for the video, swscale for the thumbnail) agree to
 // about 25 per channel, while ffmpeg's or AVFoundation's conversion of the same
 // file differs from both by more than that.
@@ -130,11 +130,15 @@ final class SeekThumbnailTests: XCTestCase {
             ("WebM / VP9", "colorbars-10s.webm"),
             ("MPEG-TS", "colorbars-10s.ts"),
         ]
+        // The reference comes from the MP4 alone: every row carries the same
+        // frames, and the TS player's picture lags its own timer (spec).
+        launch(with: try fixture("colorbars-10s-v1.mp4"))
+        let reference2 = referenceColour(atSecond: 2)
+        let reference7 = referenceColour(atSecond: 7)
+        app.terminate()
         for (name, file) in rows {
             try XCTContext.runActivity(named: "PLAY-THUMB-006 \(name)") { _ in
                 launch(with: try fixture(file))
-                let reference2 = referenceColour(atSecond: 2)
-                let reference7 = referenceColour(atSecond: 7)
                 app.typeKey(" ", modifierFlags: [])   // pause before the end removes the vout
 
                 hoverBar(at: 0.25)

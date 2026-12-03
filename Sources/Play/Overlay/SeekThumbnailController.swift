@@ -108,7 +108,7 @@ final class SeekThumbnailController {
             show(image, bucketMs: bucket, cached: true, latencyMs: 0)
             return
         }
-        // impl: PLAY-THUMB-006 rule "previous stays" — until the frame arrives.
+        // impl: PLAY-THUMB-004 — the previous image stays until the frame arrives.
         onDisplay?(shownImage)
         perform(requests.request(bucketMs: bucket).start)
     }
@@ -209,15 +209,19 @@ final class SeekThumbnailController {
         perform(requests.delivered(generation: generation).start)
     }
 
-    /// impl: PLAY-THUMB-004 — a stuck decoder is replaced, never reused: a
-    /// seek on it would re-arm the sink, and the late frame of the decode that
-    /// timed out would be taken as the next bucket's. The next request
-    /// cold-starts at its own `:start-time` instead.
+    /// impl: PLAY-THUMB-004 — a stuck decoder is replaced, never reused: the
+    /// next request gets a fresh player rather than `set_media` on one whose
+    /// input may be wedged (a stop that blocks would hold the engine queue).
     private func timedOut(generation: Int) {
         startedAt[generation] = nil
         let action = requests.timedOut(generation: generation)
         guard let failed = action.failedBucketMs else { return }
         log(.playbackSeekThumbnailFailed, .info, ["reason": "timeout", "bucketMs": failed])
+        // impl: PLAY-THUMB-004 — another time's picture is not shown as this one's.
+        if failed == hoveredBucketMs {
+            shownImage = nil
+            onDisplay?(nil)
+        }
         if extractor.release() {
             log(.playbackSeekThumbnailReleased, .info,
                 ["reason": ReleaseReason.decodeTimeout.rawValue])

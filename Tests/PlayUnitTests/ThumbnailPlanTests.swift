@@ -32,7 +32,11 @@ final class ThumbnailPlanTests: XCTestCase {
         let midpoints: [(name: String, lengthMs: Int, bucketMs: Int, expected: Int)] = [
             ("midpoint, short media", 10_000, 2_000, 2_500),
             ("midpoint, long media", 7_200_000, 972_000, 990_000),
-            ("midpoint, last bucket cut short", 10_400, 10_000, 10_200),
+            ("last bucket cut short, start + 100 ms wins", 10_400, 10_000, 10_100),
+            ("last second of 10 s, start + 100 ms wins", 10_000, 9_000, 9_100),
+            ("last bucket of 5 min, start + 100 ms wins", 300_000, 298_500, 298_600),
+            ("last bucket of 10 min, 2 s before the end", 600_000, 597_000, 598_000),
+            ("last bucket under 100 ms, never past the end", 10_050, 10_000, 10_049),
             ("midpoint, unknown length", 0, 0, 0),
         ]
         for row in midpoints {

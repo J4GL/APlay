@@ -32,11 +32,23 @@ enum ThumbnailPlan {
     /// impl: PLAY-THUMB-001 — the time a bucket is decoded at: its midpoint,
     /// or the midpoint of what is left of it before the end. Never the start:
     /// libvlc asked for a frame boundary displays the frame *before* it.
+    ///
+    /// Never later than `endMarginMs` before the end (an MPEG-TS cold start
+    /// there never delivers), and never earlier than `boundaryOffsetMs` into
+    /// the bucket — where the two cross, on a short media's last second, the
+    /// bucket wins.
     static func decodeMs(forBucketMs bucketMs: Int, lengthMs: Int) -> Int {
         guard lengthMs > 0 else { return 0 }
         let end = min(bucketMs + bucketSizeMs(lengthMs: lengthMs), lengthMs)
-        return (bucketMs + end) / 2
+        let midpoint = (bucketMs + end) / 2
+        let inBucket = max(min(midpoint, lengthMs - endMarginMs), bucketMs + boundaryOffsetMs)
+        // A last bucket shorter than the offset would put it past the end.
+        return min(inBucket, lengthMs - 1)
     }
+
+    /// impl: PLAY-THUMB-001 — see `decodeMs`.
+    static let endMarginMs = 2000
+    static let boundaryOffsetMs = 100
 
     private static func bucketSizeMs(lengthMs: Int) -> Int {
         max(minimumBucketMs, lengthMs / bucketsPerMedia)

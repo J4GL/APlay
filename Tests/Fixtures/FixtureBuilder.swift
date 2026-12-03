@@ -6,6 +6,7 @@
 
 import AVFoundation
 import CoreGraphics
+import CoreText
 import Foundation
 
 /// A monotonic index shared between a pull callback and the caller that

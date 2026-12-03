@@ -32,5 +32,6 @@ func XCTAssertEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String)
     }
 }
 TrackNameFilterTests().testPREF_FILTER_001AnyTermMatchesWithinWinningLanguage()
-print("PREF-FILTER-001: \(assertions) assertions, \(failures) failures")
+TrackNameFilterTests().testPREF_FILTER_003BestMatchWinsForcedLastMinusExcludes()
+print("PREF-FILTER-001/003: \(assertions) assertions, \(failures) failures")
 exit(failures == 0 ? 0 : 1)

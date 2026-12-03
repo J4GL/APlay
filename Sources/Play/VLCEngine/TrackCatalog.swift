@@ -20,15 +20,80 @@ struct MediaTrack: Equatable, Sendable {
     /// carrying only `lang=fra` is called "French" and the word "forced" that
     /// libvlc did report would be unmatchable without this.
     var searchText: String = ""
+    /// impl: PREF-FILTER-003 — libvlc's title untouched (no channel suffix, no
+    /// disambiguating index), so an exact match survives TRACK-003 rule 2's naming.
+    var rawTitle: String = ""
 
-    /// impl: PREF-FILTER-001 / PREF-001 rule 6 — any comma-separated literal term
-    /// can match the displayed name or raw description, using the existing localized search.
-    nonisolated func matches(nameFilter: String) -> Bool {
+    /// impl: PREF-FILTER-003 — how well the filter's positive terms match, lower
+    /// is better: 0 equals the name or raw title, 1 a whole word, 2 inside a
+    /// word, 3 no match. Over `displayName + searchText`, as PREF-001 rule 6 says.
+    nonisolated func matchQuality(_ filter: TrackNameFilter) -> Int {
         let text = displayName + " " + searchText
-        return nameFilter.split(separator: ",").contains { piece in
+        let names = [displayName, rawTitle].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return filter.include.map { term -> Int in
+            if names.contains(where: { $0.caseInsensitiveCompare(term) == .orderedSame }) { return 0 }
+            if TrackNameFilter.containsWord(term, in: text) { return 1 }
+            return text.localizedCaseInsensitiveContains(term) ? 2 : 3
+        }.min() ?? 3
+    }
+
+    /// impl: PREF-FILTER-003 rule 1 — a `-term` names this track.
+    nonisolated func isExcluded(by filter: TrackNameFilter) -> Bool {
+        let text = displayName + " " + searchText
+        return filter.exclude.contains { text.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// impl: PREF-FILTER-003 rule 3 — libvlc 3 exposes no `forced` flag, so the
+    /// name is the only evidence.
+    nonisolated var looksForced: Bool {
+        TrackNameFilter.looksForced(displayName + " " + searchText)
+    }
+}
+
+/// impl: PREF-FILTER-001 / PREF-FILTER-003 — the stored filter string, parsed:
+/// commas separate literal terms, a leading `-` turns a term into an exclusion.
+struct TrackNameFilter: Sendable {
+    let include: [String]
+    let exclude: [String]
+
+    nonisolated init(_ raw: String) {
+        var include: [String] = []
+        var exclude: [String] = []
+        for piece in raw.split(separator: ",") {
             let term = piece.trimmingCharacters(in: .whitespacesAndNewlines)
-            return !term.isEmpty && text.localizedCaseInsensitiveContains(term)
+            if term.hasPrefix("-") {
+                let excluded = term.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
+                if !excluded.isEmpty { exclude.append(excluded) }
+            } else if !term.isEmpty {
+                include.append(term)
+            }
         }
+        self.include = include
+        self.exclude = exclude
+    }
+
+    /// impl: PREF-FILTER-003 rule 3 — asking for a forced track switches the demotion off.
+    nonisolated var wantsForced: Bool { include.contains { Self.looksForced($0) } }
+
+    nonisolated private static let forcedWords = ["forced", "forcé", "forcés", "forcée", "forcées"]
+
+    nonisolated static func looksForced(_ text: String) -> Bool {
+        forcedWords.contains { containsWord($0, in: text) }
+    }
+
+    /// impl: PREF-FILTER-003 rule 2 — `word` occurs with no letter or digit
+    /// touching either end. Case-insensitive, literal (no regex).
+    nonisolated static func containsWord(_ word: String, in text: String) -> Bool {
+        var searchRange = text.startIndex..<text.endIndex
+        while let found = text.range(of: word, options: [.caseInsensitive], range: searchRange) {
+            let before = found.lowerBound == text.startIndex ? nil : text[text.index(before: found.lowerBound)]
+            let after = found.upperBound == text.endIndex ? nil : text[found.upperBound]
+            let touches = { (c: Character?) in c.map { $0.isLetter || $0.isNumber } ?? false }
+            if !touches(before) && !touches(after) { return true }
+            guard found.lowerBound < text.endIndex else { return false }
+            searchRange = text.index(after: found.lowerBound)..<text.endIndex
+        }
+        return false
     }
 }
 
@@ -122,7 +187,8 @@ final class TrackCatalog {
                 searchText: [track.title, track.listName]
                     .compactMap { $0 }
                     .filter { !$0.isEmpty }
-                    .joined(separator: " "))
+                    .joined(separator: " "),
+                rawTitle: track.title ?? "")
         }
         tracks = disambiguate(tracks)
         return tracks
@@ -182,7 +248,8 @@ final class TrackCatalog {
                               language: track.language,
                               channels: track.channels,
                               isExternal: track.isExternal,
-                              searchText: track.searchText)
+                              searchText: track.searchText,
+                              rawTitle: track.rawTitle)
         }
     }
 
@@ -212,11 +279,18 @@ final class TrackCatalog {
 
         for language in languages {
             let candidates = tracks.filter { alpha2($0.language) == language }
-            guard let first = candidates.first else { continue }
-            if let tieBreak = candidates.first(where: { $0.matches(nameFilter: preference.nameFilter) }) {
-                return tieBreak
+            guard !candidates.isEmpty else { continue }
+            // impl: PREF-FILTER-003 — rank, never filter out: rule 5's softness
+            // means an excluded or unmatched track still beats the next language.
+            // `min(by:)` keeps the first of equals, so track order breaks ties.
+            let filter = TrackNameFilter(preference.nameFilter)
+            let demoteForced = !filter.wantsForced
+            func rank(_ track: MediaTrack) -> (Int, Int, Int) {
+                (track.isExcluded(by: filter) ? 1 : 0,
+                 track.matchQuality(filter),
+                 demoteForced && track.looksForced ? 1 : 0)
             }
-            return first
+            return candidates.min { rank($0) < rank($1) }
         }
         return nil
     }

@@ -178,10 +178,10 @@ final class PreferencesTests: XCTestCase {
         for field in [audioFilter, subtitleFilter] {
             XCTAssertTrue(field.waitForExistence(timeout: 10))
             XCTAssertTrue(field.isHittable)
-            XCTAssertEqual(field.placeholderValue, "e.g. Full, SDH")
+            XCTAssertEqual(field.placeholderValue, "e.g. Full, SDH, -forced")
         }
         let labels = settings.staticTexts.matching(
-            NSPredicate(format: "label == %@", "Prefer tracks whose name contains any (comma-separated)"))
+            NSPredicate(format: "label == %@", "Prefer tracks whose name contains any (comma-separated, -word excludes)"))
         XCTAssertEqual(labels.count, 2)
         for label in labels.allElementsBoundByIndex { XCTAssertTrue(label.isHittable) }
 

@@ -8,7 +8,7 @@
 # Usage: scripts/release.sh [--check-only]
 # Env:
 #   IDENTITY=signing identity          (default "Developer ID Application")
-#   PLAY_NOTARY_PROFILE                (default PLAY_NOTARY)
+#   PLAY_NOTARY_PROFILE                (default Range-notary)
 #   PREREQ_TIMEOUT / BUILD_TIMEOUT / VERIFY_TIMEOUT /
 #   STAPLE_TIMEOUT / SPCTL_TIMEOUT / DMG_TIMEOUT (defaults below)
 set -euo pipefail
@@ -18,7 +18,7 @@ ROOT="$PWD"
 TEAM="V786D35WNB"
 DEVID="Developer ID Application"
 IDENTITY="${IDENTITY:-$DEVID}"
-PROFILE="${PLAY_NOTARY_PROFILE:-PLAY_NOTARY}"
+PROFILE="${PLAY_NOTARY_PROFILE:-Range-notary}"  # impl: NOTARY-001 rule 1
 PREREQ_TIMEOUT="${PREREQ_TIMEOUT:-120}"
 BUILD_TIMEOUT="${BUILD_TIMEOUT:-600}"
 VERIFY_TIMEOUT="${VERIFY_TIMEOUT:-300}"

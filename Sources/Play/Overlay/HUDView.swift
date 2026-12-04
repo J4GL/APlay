@@ -251,17 +251,17 @@ final class HUDView: NSView {
             controlRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             controlRow.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
 
-            // rule 1 — the ✕ is a top-right cluster of one.
+            // rule 1 — the ✕ is a top-left cluster of one, where macOS puts a
+            // window's close button.
             closeButton.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            closeButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
 
-            // rule 1 — and the title is its mirror, on the same margin as the
-            // control row below. rule 10 — its trailing edge is pinned to the
-            // ✕ rather than to the window, so the two can never overlap at any
-            // width; what does not fit scrolls instead (rule 17).
-            titleView.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            titleView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            titleView.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -12),
+            // rule 1 — and the title follows it. rule 10 — its leading edge is
+            // pinned to the ✕ rather than to the window, so the two can never
+            // overlap at any width; what does not fit scrolls instead (rule 17).
+            titleView.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            titleView.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 8),
+            titleView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             titleView.heightAnchor.constraint(equalToConstant: 22),
         ])
     }

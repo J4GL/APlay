@@ -27,8 +27,8 @@ struct MarqueePlan: Equatable, Sendable {
 
     /// - Parameters:
     ///   - textWidth: the rendered width of the name.
-    ///   - availableWidth: the clipping view's width — between the left margin
-    ///     and the `✕` (CTRL-001 rules 1, 10). Zero or negative at the narrowest
+    ///   - availableWidth: the clipping view's width — between the `✕` and the
+    ///     right margin (CTRL-001 rules 1, 10). Zero or negative at the narrowest
     ///     window sizes, which must produce stillness rather than a division.
     ///   - gap: the blank between the name and its repeat.
     ///   - speed: points per second, constant by rule 17 — so a long name takes

@@ -60,7 +60,12 @@ final class HUDOverlayTests: XCTestCase {
         XCTAssertEqual(titleLabel.value as? String, expected,
                        "rule 1 — the accessibility value is the whole name, scroll or no scroll")
         XCTAssertFalse(titleLabel.frame.intersects(closeButton.frame),
-                       "rule 10 — the title is pinned short of the ✕ at every width")
+                       "rule 10 — the title is pinned clear of the ✕ at every width")
+        let root = app.descendants(matching: .any)[A11yID.hudRoot.rawValue]
+        XCTAssertLessThanOrEqual(closeButton.frame.minX - root.frame.minX, 20,
+                                 "rule 1 — the ✕ sits in the top-left corner")
+        XCTAssertGreaterThanOrEqual(titleLabel.frame.minX, closeButton.frame.maxX,
+                                    "rule 1 — the title starts to the right of the ✕")
     }
 
     /// impl: CTRL-001-H4 rule 18 — the HUD hides by fading to alpha 0 rather
@@ -96,8 +101,8 @@ final class HUDOverlayTests: XCTestCase {
         // rule 10's narrow case is deliberately not driven from here: XCUITest
         // cannot work AppKit's resize loop (WIN-001 rule 17), and a resize this
         // harness cannot perform is a test of nothing. What makes the narrow
-        // case safe is structural — the title's trailing edge is constrained to
-        // the ✕'s leading edge, so no width can bring them together — and it was
+        // case safe is structural — the title's leading edge is constrained to
+        // the ✕'s trailing edge, so no width can bring them together — and it was
         // measured by hand against the built app.
     }
 }

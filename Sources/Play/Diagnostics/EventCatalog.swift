@@ -36,6 +36,7 @@ public enum LogEvent: String, Sendable {
     case enginePlayerReleased = "engine.player.released"
     case engineError          = "engine.error"
     case engineVout           = "engine.vout"
+    case engineClockLead      = "engine.clock.lead"
 
     // window / WIN-001..003
     case windowCreated        = "window.created"

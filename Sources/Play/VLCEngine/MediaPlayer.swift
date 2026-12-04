@@ -14,6 +14,14 @@ final class MediaPlayer {
     private let player: OpaquePointer
     private let bridge = VLCEventBridge()
     private var callbacksAttached = false
+    /// impl: PLAY-CLOCK-003 — libvlc's time and length, moved onto the
+    /// picture's clock before `PlaybackState` sees them. One per media.
+    private var clock = EngineClock()
+    /// impl: PLAY-CLOCK-004 — a lead read for a media already replaced is dropped.
+    private var mediaGeneration = 0
+    /// impl: PLAY-CLOCK-004 — while a file's lead is being read, its length is
+    /// held back: the first length `PlaybackState` sees decides PLAY-004's offer.
+    private var leadPending = false
 
     /// impl: VLC-002 rule 1 — created once, at first media open, and reused.
     init?(runtime: VLCRuntime, state: PlaybackState) {
@@ -25,7 +33,10 @@ final class MediaPlayer {
         self.instance = instance
         self.player = player
 
-        bridge.onEvent = { [weak state] event in state?.apply(event) }
+        bridge.onEvent = { [weak self, weak state] event in
+            guard let self, let state, let event = self.onPicturesClock(event) else { return }
+            state.apply(event)
+        }
         attachCallbacks()
         log(.enginePlayerCreated, .info, [:])
     }
@@ -76,7 +87,62 @@ final class MediaPlayer {
         libvlc_media_player_set_media(player, media)
         libvlc_media_release(media)
         log(.engineMediaSet, .info, ["mrlHash": PathRedactor.mrlHash(url)])
+        readClockLead(of: url)
         return true
+    }
+
+    // MARK: - The picture's clock (PLAY-CLOCK)
+
+    /// impl: PLAY-CLOCK-003 — the one door every reported time and length
+    /// passes on its way to `PlaybackState`; `nil` for a length held back
+    /// until the lead is known (PLAY-CLOCK-004).
+    private func onPicturesClock(_ event: VLCEvent) -> VLCEvent? {
+        switch event.kind {
+        case .timeChanged(let ms):
+            return VLCEvent(kind: .timeChanged(ms: clock.position(fromEngineMs: ms)))
+        case .lengthChanged(let ms):
+            let length = clock.length(fromEngineMs: ms)
+            return leadPending ? nil : VLCEvent(kind: .lengthChanged(ms: length))
+        default:
+            return event
+        }
+    }
+
+    /// impl: PLAY-CLOCK-004 — a new media starts on libvlc's clock and moves to
+    /// the picture's once its lead is read: off the main thread, because it
+    /// reads the file (64 KB, up to 4 MB of a TS or PS).
+    private func readClockLead(of url: URL) {
+        clock = EngineClock()
+        mediaGeneration += 1
+        let generation = mediaGeneration
+        leadPending = url.isFileURL
+        guard url.isFileURL else {
+            adopt(nil, generation: generation)
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let lead = StreamClockLead.read(url: url)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.adopt(lead, generation: generation) }
+            }
+        }
+    }
+
+    /// impl: PLAY-CLOCK-004 — adopted only while its media is still the one
+    /// loaded. A length libvlc reported while the lead was read was held back:
+    /// it goes round again now, corrected.
+    private func adopt(_ lead: StreamClockLead?, generation: Int) {
+        guard generation == mediaGeneration else { return }
+        clock.adopt(lead)
+        leadPending = false
+        log(.engineClockLead, .info, [
+            "container": lead?.container.rawValue ?? "none",
+            "leadMs": lead?.ms ?? 0,
+            "correctsLength": lead?.correctsLength ?? false,
+        ])
+        if clock.engineLengthMs > 0 {
+            bridge.deliver(VLCEvent(kind: .lengthChanged(ms: clock.engineLengthMs)))
+        }
     }
 
     /// impl: TRACK-001 rule 9 — external subtitles, added without interrupting
@@ -193,14 +259,17 @@ final class MediaPlayer {
     func stop() { libvlc_media_player_stop(player) }
 
     var isPlaying: Bool { libvlc_media_player_is_playing(player) != 0 }
-    var timeMs: Int { Int(libvlc_media_player_get_time(player)) }
-    var lengthMs: Int { Int(libvlc_media_player_get_length(player)) }
 
     /// impl: PLAY-002 rule 10 — seeking is refused, not attempted, on
     /// non-seekable media.
     var isSeekable: Bool { libvlc_media_player_is_seekable(player) != 0 }
 
-    func setTime(ms: Int) { libvlc_media_player_set_time(player, libvlc_time_t(ms)) }
+    /// impl: PLAY-CLOCK-003 — `ms` is the picture's time and goes to libvlc
+    /// unchanged; the clock holds it as the position until libvlc catches up.
+    func setTime(ms: Int) {
+        clock.seeked(toMs: ms)
+        libvlc_media_player_set_time(player, libvlc_time_t(ms))
+    }
 
     /// impl: PLAY-003 rule 1 — 0…125 maps straight onto libvlc's own scale.
     /// Called only by VolumeController.

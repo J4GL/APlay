@@ -78,28 +78,7 @@ final class SeekThumbnailTests: XCTestCase {
                              where: { $0["bucketMs"] as? Int == bucketMs }, timeout: timeout)
     }
 
-    /// The background, away from the numeral, its circle and the border: 10-25 %
-    /// in from the left, at mid-height, where every frame of the fixture is one
-    /// flat colour — and clear of the HUD's top and bottom gradients, which
-    /// darken the video view whenever the HUD is up.
-    private func backgroundColour(of element: XCUIElement) -> (r: Double, g: Double, b: Double) {
-        let image = element.screenshot().image
-        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else {
-            XCTFail("no bitmap for \(element.identifier)")
-            return (0, 0, 0)
-        }
-        var r = 0.0, g = 0.0, b = 0.0, n = 0.0
-        for y in Int(Double(rep.pixelsHigh) * 0.45)..<Int(Double(rep.pixelsHigh) * 0.55) {
-            for x in Int(Double(rep.pixelsWide) * 0.10)..<Int(Double(rep.pixelsWide) * 0.25) {
-                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                r += c.redComponent; g += c.greenComponent; b += c.blueComponent; n += 1
-            }
-        }
-        return n > 0 ? (r / n * 255, g / n * 255, b / n * 255) : (0, 0, 0)
-    }
-
-    private func assertClose(_ a: (r: Double, g: Double, b: Double),
-                             _ b: (r: Double, g: Double, b: Double), _ label: String) {
+    private func assertClose(_ a: PictureColour, _ b: PictureColour, _ label: String) {
         XCTAssertLessThanOrEqual(abs(a.r - b.r), tolerance, "\(label): red")
         XCTAssertLessThanOrEqual(abs(a.g - b.g), tolerance, "\(label): green")
         XCTAssertLessThanOrEqual(abs(a.b - b.b), tolerance, "\(label): blue")
@@ -108,7 +87,7 @@ final class SeekThumbnailTests: XCTestCase {
     /// The player's own picture half-way through `second`, during normal
     /// playback — the elapsed label says which second, 400 ms puts it past the
     /// frame boundary.
-    private func referenceColour(atSecond second: Int) -> (r: Double, g: Double, b: Double) {
+    private func referenceColour(atSecond second: Int) -> PictureColour {
         let elapsed = element(.hudElapsedTime)
         let expected = String(format: "0:%02d", second)
         let deadline = Date().addingTimeInterval(12)
@@ -131,7 +110,7 @@ final class SeekThumbnailTests: XCTestCase {
             ("MPEG-TS", "colorbars-10s.ts"),
         ]
         // The reference comes from the MP4 alone: every row carries the same
-        // frames, and the TS player's picture lags its own timer (spec).
+        // frames (spec, shared rules).
         launch(with: try fixture("colorbars-10s-v1.mp4"))
         let reference2 = referenceColour(atSecond: 2)
         let reference7 = referenceColour(atSecond: 7)
